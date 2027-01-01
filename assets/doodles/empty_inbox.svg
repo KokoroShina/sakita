@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 140" width="180" height="140" fill="none">
+  <!-- Soft teal mist blob -->
+  <path d="M34 94C24 68 38 36 68 26C98 16 136 28 148 56C158 80 142 114 110 118C78 122 44 118 34 94Z" fill="#E0F5F2"/>
+  <!-- Ground sketch -->
+  <path d="M36 118H144" stroke="#10201E" stroke-width="2" stroke-linecap="round" stroke-dasharray="6 5" opacity="0.28"/>
+  <!-- Straw sticking out -->
+  <path d="M94 50L104 20L116 23" stroke="#00897B" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M94 50L104 20L116 23" stroke="#10201E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Dome lid -->
+  <path d="M62 54C62 41 74 34 88 34C102 34 114 41 114 54H62Z" fill="#FFFFFF" stroke="#10201E" stroke-width="2.5" stroke-linejoin="round"/>
+  <!-- Cup body -->
+  <path d="M60 54H116L108 112C107.6 114.8 105.2 116.8 102.4 116.8H73.6C70.8 116.8 68.4 114.8 68 112L60 54Z" fill="#FFFFFF" stroke="#10201E" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Iced coffee / matcha swirl fill -->
+  <path d="M64 70C74 66 84 74 94 70C102 67 108 68 113 70L107.5 110.5C107.2 112.5 105.5 114 103.5 114H72.5C70.5 114 68.8 112.5 68.5 110.5L64 70Z" fill="#F59E0B" opacity="0.32"/>
+  <!-- Ice cubes floating -->
+  <rect x="72" y="64" width="11" height="10" rx="2.5" fill="#FFFFFF" stroke="#10201E" stroke-width="1.8"/>
+  <rect x="93" y="62" width="10" height="10" rx="2.5" fill="#E0F5F2" stroke="#10201E" stroke-width="1.8"/>
+  <!-- Cup sleeve in Nusantara Teal -->
+  <path d="M63.5 80H112.5L110 100H66L63.5 80Z" fill="#00A693" stroke="#10201E" stroke-width="2.4" stroke-linejoin="round"/>
+  <!-- Relaxed happy face on sleeve -->
+  <path d="M77 89C78.5 87.5 80.5 87.5 82 89" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round"/>
+  <path d="M94 89C95.5 87.5 97.5 87.5 99 89" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round"/>
+  <path d="M84 93C86.5 95.5 89.5 95.5 92 93" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round"/>
+  <!-- Floating check badge -->
+  <circle cx="132" cy="52" r="15" fill="#00897B" stroke="#10201E" stroke-width="2.4"/>
+  <path d="M125.5 52.5L130 57L139 47.5" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Sparkles -->
+  <path d="M38 48L40.5 54L46.5 56.5L40.5 59L38 65L35.5 59L29.5 56.5L35.5 54L38 48Z" fill="#F59E0B" stroke="#10201E" stroke-width="1.4" stroke-linejoin="round"/>
+  <circle cx="42" cy="92" r="3" fill="#00A693"/>
+  <circle cx="142" cy="90" r="2.8" stroke="#F59E0B" stroke-width="2"/>
+</svg>
