@@ -22,6 +22,9 @@ import '../../../analytics/presentation/widgets/monthly_budget_dialog.dart';
 import '../../../dashboard/presentation/widgets/offline_queue_inspector_sheet.dart';
 import '../../../notifications/data/notification_bridge_service.dart';
 import '../../../notifications/presentation/providers/notification_providers.dart';
+import '../../../updater/data/app_update_service.dart';
+import '../../../updater/presentation/providers/app_update_providers.dart';
+import '../../../updater/presentation/widgets/app_update_sheet.dart';
 import '../../data/backup_service.dart';
 
 /// Layar Pengaturan Sakita (3 Tab: Umum · AI Parser · Notifikasi):
@@ -65,6 +68,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
   List<NotificationDiagnosticEntry> _diagnosticLogs = const [];
 
   bool _backupBusy = false;
+  bool _checkingUpdate = false;
+  String _installedVersion = AppUpdateService.fallbackVersion;
+  AppUpdateInfo? _latestUpdateInfo;
 
   @override
   void initState() {
@@ -72,6 +78,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     _tabController = TabController(length: 3, vsync: this);
     WidgetsBinding.instance.addObserver(this);
     _loadInitialData();
+    _loadAppVersion();
   }
 
   @override
@@ -252,6 +259,41 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
         );
     setState(() => _lastTestResult = null);
     _showSnackBar('Base URL LLM diperbarui.');
+  }
+
+  Future<void> _loadAppVersion() async {
+    final version = await ref
+        .read(appUpdateServiceProvider)
+        .getInstalledVersion();
+    if (!mounted) return;
+    setState(() => _installedVersion = version);
+  }
+
+  Future<void> _checkForAppUpdate() async {
+    if (_checkingUpdate) return;
+    setState(() => _checkingUpdate = true);
+    try {
+      final service = ref.read(appUpdateServiceProvider);
+      final info = await service.checkForUpdate();
+      if (!mounted) return;
+      setState(() {
+        _installedVersion = info.currentVersion;
+        _latestUpdateInfo = info;
+      });
+      if (info.hasUpdate) {
+        await showAppUpdateSheet(context, info: info, service: service);
+      } else {
+        _showSnackBar(
+          'Sakita v${info.currentVersion} sudah versi paling baru!',
+        );
+      }
+    } on AppUpdateException catch (e) {
+      if (mounted) _showSnackBar(e.message, isError: true);
+    } catch (e) {
+      if (mounted) _showSnackBar('Gagal cek update: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
+    }
   }
 
   Future<void> _fetchModels() async {
@@ -871,6 +913,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                       onExportJson: () => _exportBackup(asCsv: false),
                       onExportCsv: () => _exportBackup(asCsv: true),
                       onImportBackup: _importBackup,
+                    ),
+                    const SizedBox(height: _kSettingsCardGap),
+                    _AppUpdateSection(
+                      installedVersion: _installedVersion,
+                      checking: _checkingUpdate,
+                      latestInfo: _latestUpdateInfo,
+                      onCheckUpdate: _checkForAppUpdate,
+                      onOpenUpdateSheet: () {
+                        final info = _latestUpdateInfo;
+                        if (info == null) return;
+                        showAppUpdateSheet(
+                          context,
+                          info: info,
+                          service: ref.read(appUpdateServiceProvider),
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -2839,6 +2897,93 @@ class _BackupSection extends StatelessWidget {
               label: const Text('Import Backup (JSON / CSV)'),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AppUpdateSection extends StatelessWidget {
+  const _AppUpdateSection({
+    required this.installedVersion,
+    required this.checking,
+    required this.latestInfo,
+    required this.onCheckUpdate,
+    required this.onOpenUpdateSheet,
+  });
+
+  final String installedVersion;
+  final bool checking;
+  final AppUpdateInfo? latestInfo;
+  final VoidCallback onCheckUpdate;
+  final VoidCallback onOpenUpdateSheet;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasUpdate = latestInfo?.hasUpdate ?? false;
+    return _SettingsCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SectionCardHeader(
+            iconName: SolarIcons.cloudDownload,
+            title: 'Pembaruan Aplikasi',
+            subtitle: hasUpdate
+                ? 'Versi v${latestInfo!.latestVersion} tersedia untuk diunduh.'
+                : 'Versi terpasang v$installedVersion · Cek rilis terbaru dari GitHub.',
+            trailing: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              decoration: BoxDecoration(
+                color: hasUpdate ? AppTheme.warningTint : AppTheme.tealTint,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                hasUpdate ? 'Baru' : 'v$installedVersion',
+                style: AppTheme.numericStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: hasUpdate
+                      ? AppTheme.warningAmber
+                      : AppTheme.primaryTeal,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          if (hasUpdate)
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: onOpenUpdateSheet,
+                icon: const SolarIcon(
+                  SolarIcons.download,
+                  style: SolarIconStyle.boldDuotone,
+                  size: 18,
+                  color: Colors.white,
+                ),
+                label: Text('Update ke v${latestInfo!.latestVersion}'),
+              ),
+            )
+          else
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: checking ? null : onCheckUpdate,
+                icon: checking
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const SolarIcon(
+                        SolarIcons.refresh,
+                        style: SolarIconStyle.linear,
+                        size: 17,
+                        color: AppTheme.primaryTeal,
+                      ),
+                label: Text(checking ? 'Memeriksa...' : 'Cek Update'),
+              ),
+            ),
         ],
       ),
     );

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,6 +15,8 @@ import '../../../notifications/presentation/providers/notification_providers.dar
 import '../../../settings/presentation/screens/settings_screen.dart';
 import '../../../transactions/presentation/providers/transaction_providers.dart';
 import '../../../transactions/presentation/screens/transactions_screen.dart';
+import '../../../updater/presentation/providers/app_update_providers.dart';
+import '../../../updater/presentation/widgets/app_update_sheet.dart';
 import '../../../wallets/presentation/screens/wallets_screen.dart';
 import 'dashboard_screen.dart';
 
@@ -40,7 +43,25 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
       ref.read(whitelistedPackagesProvider);
       ref.read(notificationBridgeServiceProvider).startListening();
       _checkFirstRunOnboarding();
+      unawaited(_checkForAppUpdateSilently());
     });
+  }
+
+  Future<void> _checkForAppUpdateSilently() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    if (WidgetsBinding.instance.runtimeType.toString().contains('Test')) {
+      return;
+    }
+    try {
+      final service = ref.read(appUpdateServiceProvider);
+      if (!await service.shouldRunAutoCheck()) return;
+      await service.markAutoCheckNow();
+      final info = await service.checkForUpdate();
+      if (!mounted || !info.hasUpdate) return;
+      await showAppUpdateSheet(context, info: info, service: service);
+    } catch (_) {
+      // Silent background check: ignore offline/404/network errors.
+    }
   }
 
   @override
