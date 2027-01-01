@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:solar_iconkit/solar_iconkit.dart';
 
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/widgets/add_transaction_action_sheet.dart';
 import '../../../ai_parser/presentation/providers/ai_parser_providers.dart';
 import '../../../analytics/presentation/screens/analytics_screen.dart';
 import '../../../notifications/presentation/providers/notification_providers.dart';
@@ -21,19 +25,39 @@ class MainNavigationShell extends ConsumerStatefulWidget {
       _MainNavigationShellState();
 }
 
-class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
+class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
+    with WidgetsBindingObserver {
   int _selectedIndex = 0;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      // Activate offline queue connectivity watcher & native notification stream
+      // Activate LLM config, offline queue connectivity watcher & native notification stream
+      ref.read(llmConfigProvider);
       ref.read(offlineQueueRunnerProvider);
       ref.read(whitelistedPackagesProvider);
       ref.read(notificationBridgeServiceProvider).startListening();
       _checkFirstRunOnboarding();
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // Flush any notifications captured while app was backgrounded and retry offline queue
+      unawaited(
+        ref.read(notificationBridgeServiceProvider).flushPendingNotifications(),
+      );
+      unawaited(ref.read(offlineQueueRunnerProvider).processPendingQueue());
+    }
   }
 
   Future<void> _checkFirstRunOnboarding() async {
@@ -48,47 +72,56 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
       useSafeArea: true,
       showDragHandle: true,
       builder: (sheetContext) {
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 6, 22, 26),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Row(
-                children: [
-                  Icon(
-                    Icons.verified_user_rounded,
-                    color: AppTheme.primaryEmerald,
-                    size: 28,
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: AppTheme.tealTint,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: const Text(
+                  'OFFLINE-FIRST · PRIVACY-FIRST',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.7,
+                    color: AppTheme.primaryTeal,
                   ),
-                  SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Selamat Datang di Sakita',
-                      style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w800,
-                        color: AppTheme.inkPrimary,
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
               const SizedBox(height: 12),
               const Text(
-                'Pencatat keuangan otomatis Offline-First. Seluruh data tersimpan lokal di SQLite (< 10 MB per 10.000 transaksi) dan dilindungi filter Anti-OTP sebelum menyentuh AI.',
+                'Selamat Datang di Sakita',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.6,
+                  color: AppTheme.inkPrimary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Catat keuangan otomatis langsung dari notifikasi bank & e-wallet tanpa server eksternal. Data tersimpan 100% lokal di perangkat dan disaring Anti-OTP sebelum ke AI.',
                 style: TextStyle(
                   fontSize: 13.5,
                   color: AppTheme.inkSecondary,
-                  height: 1.4,
+                  height: 1.45,
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 18),
               const _OnboardingStepTile(
                 number: '1',
-                title: 'Atur Dompet & Budget Bulanan',
+                title: 'Atur Dompet & Target Bulanan',
                 subtitle:
-                    'Masukkan saldo awal Tunai/Bank/e-Wallet dan batas anggaran bulanan.',
+                    'Masukkan saldo awal Tunai, Bank, atau e-Wallet serta batas anggaran.',
               ),
               const _OnboardingStepTile(
                 number: '2',
@@ -98,9 +131,9 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
               ),
               const _OnboardingStepTile(
                 number: '3',
-                title: 'Aktifkan Izin Notifikasi & Bebas Hemat Baterai',
+                title: 'Aktifkan Izin Notifikasi & Bebas Baterai',
                 subtitle:
-                    'Agar mutasi QRIS (DANA, GoPay, BCA, Jago, SeaBank, Blu, ShopeePay) tercatat otomatis.',
+                    'Agar mutasi QRIS & transfer bank/e-wallet Indonesia tercatat otomatis.',
               ),
               const SizedBox(height: 16),
               Row(
@@ -119,7 +152,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
                       child: const Text('Nanti Saja'),
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: FilledButton(
                       onPressed: () async {
@@ -169,46 +202,179 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
       const SettingsScreen(),
     ];
 
+    final showAddFab = _selectedIndex == 0 || _selectedIndex == 1;
+
     return Scaffold(
       body: IndexedStack(index: _selectedIndex, children: screens),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _selectedIndex,
-        onDestinationSelected: _switchTab,
-        destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.space_dashboard_outlined),
-            selectedIcon: Icon(Icons.space_dashboard_rounded),
-            label: 'Beranda',
+      floatingActionButton: showAddFab
+          ? _SakitaA2SquircleFab(
+              onPressed: () => showAddTransactionActionSheet(context),
+            )
+          : null,
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          color: AppTheme.cardSurface,
+          border: const Border(
+            top: BorderSide(color: AppTheme.coolBorder, width: 1),
           ),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: reviewCount > 0,
-              label: Text('$reviewCount'),
-              child: const Icon(Icons.receipt_long_outlined),
+          boxShadow: [
+            BoxShadow(
+              color: AppTheme.inkPrimary.withValues(alpha: 0.06),
+              blurRadius: 16,
+              offset: const Offset(0, -4),
             ),
-            selectedIcon: Badge(
-              isLabelVisible: reviewCount > 0,
-              label: Text('$reviewCount'),
-              child: const Icon(Icons.receipt_long_rounded),
+          ],
+        ),
+        child: NavigationBar(
+          selectedIndex: _selectedIndex,
+          onDestinationSelected: _switchTab,
+          backgroundColor: AppTheme.cardSurface,
+          surfaceTintColor: Colors.transparent,
+          indicatorColor: AppTheme.tealTint,
+          destinations: [
+            const NavigationDestination(
+              icon: SolarIcon(
+                SolarIcons.home2,
+                style: SolarIconStyle.linear,
+                size: 22,
+                color: AppTheme.inkSecondary,
+              ),
+              selectedIcon: SolarIcon(
+                SolarIcons.home2,
+                style: SolarIconStyle.boldDuotone,
+                size: 22,
+                color: AppTheme.primaryTeal,
+              ),
+              label: 'Beranda',
             ),
-            label: 'Transaksi',
+            NavigationDestination(
+              icon: Badge(
+                isLabelVisible: reviewCount > 0,
+                backgroundColor: AppTheme.amberAccent,
+                textColor: Colors.white,
+                label: Text('$reviewCount'),
+                child: const SolarIcon(
+                  SolarIcons.billList,
+                  style: SolarIconStyle.linear,
+                  size: 22,
+                  color: AppTheme.inkSecondary,
+                ),
+              ),
+              selectedIcon: Badge(
+                isLabelVisible: reviewCount > 0,
+                backgroundColor: AppTheme.amberAccent,
+                textColor: Colors.white,
+                label: Text('$reviewCount'),
+                child: const SolarIcon(
+                  SolarIcons.billList,
+                  style: SolarIconStyle.boldDuotone,
+                  size: 22,
+                  color: AppTheme.primaryTeal,
+                ),
+              ),
+              label: 'Transaksi',
+            ),
+            const NavigationDestination(
+              icon: SolarIcon(
+                SolarIcons.wallet2,
+                style: SolarIconStyle.linear,
+                size: 22,
+                color: AppTheme.inkSecondary,
+              ),
+              selectedIcon: SolarIcon(
+                SolarIcons.wallet2,
+                style: SolarIconStyle.boldDuotone,
+                size: 22,
+                color: AppTheme.primaryTeal,
+              ),
+              label: 'Dompet',
+            ),
+            const NavigationDestination(
+              icon: SolarIcon(
+                SolarIcons.pieChart2,
+                style: SolarIconStyle.linear,
+                size: 22,
+                color: AppTheme.inkSecondary,
+              ),
+              selectedIcon: SolarIcon(
+                SolarIcons.pieChart2,
+                style: SolarIconStyle.boldDuotone,
+                size: 22,
+                color: AppTheme.primaryTeal,
+              ),
+              label: 'Analisis',
+            ),
+            const NavigationDestination(
+              icon: SolarIcon(
+                SolarIcons.settings,
+                style: SolarIconStyle.linear,
+                size: 22,
+                color: AppTheme.inkSecondary,
+              ),
+              selectedIcon: SolarIcon(
+                SolarIcons.settings,
+                style: SolarIconStyle.boldDuotone,
+                size: 22,
+                color: AppTheme.primaryTeal,
+              ),
+              label: 'Pengaturan',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A2 Squircle FAB (`56×56`, radius `18`, Nusantara Teal gradient & shadow)
+/// tampil di Tab Beranda & Tab Transaksi untuk membuka sheet Catat Transaksi.
+class _SakitaA2SquircleFab extends StatelessWidget {
+  final VoidCallback onPressed;
+
+  const _SakitaA2SquircleFab({required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Catat Transaksi',
+      child: Semantics(
+        button: true,
+        label: 'Catat Transaksi',
+        child: Container(
+          key: const Key('sakita_a2_fab'),
+          width: 56,
+          height: 56,
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [AppTheme.tealHeroStart, AppTheme.tealHeroEnd],
+            ),
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: [
+              BoxShadow(
+                color: AppTheme.primaryTeal.withValues(alpha: 0.34),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
+              ),
+            ],
           ),
-          const NavigationDestination(
-            icon: Icon(Icons.account_balance_wallet_outlined),
-            selectedIcon: Icon(Icons.account_balance_wallet_rounded),
-            label: 'Dompet',
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(18),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(18),
+              onTap: onPressed,
+              child: const Center(
+                child: Icon(
+                  Icons.add_rounded,
+                  size: 28,
+                  color: Colors.white,
+                ),
+              ),
+            ),
           ),
-          const NavigationDestination(
-            icon: Icon(Icons.insights_outlined),
-            selectedIcon: Icon(Icons.insights_rounded),
-            label: 'Analisis',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.tune_outlined),
-            selectedIcon: Icon(Icons.tune_rounded),
-            label: 'Pengaturan',
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -228,23 +394,28 @@ class _OnboardingStepTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          CircleAvatar(
-            radius: 13,
-            backgroundColor: AppTheme.primaryEmerald.withValues(alpha: 0.14),
+          Container(
+            width: 26,
+            height: 26,
+            alignment: Alignment.center,
+            decoration: const BoxDecoration(
+              color: AppTheme.tealTint,
+              shape: BoxShape.circle,
+            ),
             child: Text(
               number,
               style: const TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w800,
-                color: AppTheme.primaryEmerald,
+                color: AppTheme.primaryTeal,
               ),
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -257,11 +428,13 @@ class _OnboardingStepTile extends StatelessWidget {
                     color: AppTheme.inkPrimary,
                   ),
                 ),
+                const SizedBox(height: 2),
                 Text(
                   subtitle,
                   style: const TextStyle(
                     fontSize: 12.5,
                     color: AppTheme.inkSecondary,
+                    height: 1.35,
                   ),
                 ),
               ],

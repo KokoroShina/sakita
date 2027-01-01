@@ -3,34 +3,39 @@ import 'dart:math' as math;
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:solar_iconkit/solar_iconkit.dart';
 
+import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../domain/finance_metrics_calculator.dart';
 import '../analytics_formatters.dart';
 import '../providers/analytics_providers.dart';
 
 /// Kartu komparasi pengeluaran Month-over-Month (apple-to-apple s/d tanggal X)
-/// beserta grafik kurva kumulatif `fl_chart`.
+/// bergaya Nusantara Teal dengan kurva kumulatif `fl_chart`.
 class MomComparisonCard extends ConsumerWidget {
   const MomComparisonCard({super.key});
 
-  static const Color _greenColor = Color(0xFF10B981);
-  static const Color _orangeColor = Color(0xFFF59E0B);
-  static const Color _redColor = Color(0xFFEF4444);
-  static const Color _neutralColor = Color(0xFF64748B);
+  static const Color _greenColor = AppTheme.incomeGreen;
+  static const Color _orangeColor = AppTheme.warningAmber;
+  static const Color _redColor = AppTheme.expenseRed;
+  static const Color _neutralColor = AppTheme.inkSecondary;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final asyncResult = ref.watch(momComparisonProvider);
-    return Card(
+    return Container(
+      decoration: AppTheme.cardDecoration(radius: 18),
       clipBehavior: Clip.antiAlias,
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(18),
         child: asyncResult.when(
           data: (result) => _buildContent(context, result),
           loading: () => const SizedBox(
-            height: 260,
-            child: Center(child: CircularProgressIndicator()),
+            height: 240,
+            child: Center(
+              child: CircularProgressIndicator(color: AppTheme.primaryTeal),
+            ),
           ),
           error: (error, _) => Column(
             mainAxisSize: MainAxisSize.min,
@@ -41,7 +46,12 @@ class MomComparisonCard extends ConsumerWidget {
               ),
               TextButton.icon(
                 onPressed: () => ref.invalidate(momComparisonProvider),
-                icon: const Icon(Icons.refresh_rounded),
+                icon: const SolarIcon(
+                  SolarIcons.refresh,
+                  style: SolarIconStyle.linear,
+                  size: 16,
+                  color: AppTheme.primaryTeal,
+                ),
                 label: const Text('Coba lagi'),
               ),
             ],
@@ -52,7 +62,6 @@ class MomComparisonCard extends ConsumerWidget {
   }
 
   Widget _buildContent(BuildContext context, MomComparisonResult result) {
-    final theme = Theme.of(context);
     final currentMonth = AnalyticsFormatters.monthOf(result.currentYearMonth);
     final previousMonth = AnalyticsFormatters.monthOf(
       result.previousYearMonth,
@@ -64,8 +73,8 @@ class MomComparisonCard extends ConsumerWidget {
         ? AnalyticsFormatters.shortMonthName(previousMonth)
         : result.previousYearMonth;
 
-    final currentColor = theme.colorScheme.primary;
-    final previousColor = _neutralColor;
+    const currentColor = AppTheme.primaryTeal;
+    const previousColor = AppTheme.inkTertiary;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -77,18 +86,38 @@ class MomComparisonCard extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Komparasi Bulan Lalu',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+                  const Row(
+                    children: [
+                      SolarIcon(
+                        SolarIcons.chart2,
+                        style: SolarIconStyle.boldDuotone,
+                        size: 18,
+                        color: AppTheme.primaryTeal,
+                      ),
+                      SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          'Komparasi Bulanan',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.3,
+                            color: AppTheme.inkPrimary,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 2),
+                  const SizedBox(height: 3),
                   Text(
                     '1–${result.referenceDay} $currentShort vs '
-                    '1–${result.previousMonthCutoffDay} $previousShort '
-                    '(apple-to-apple)',
-                    style: theme.textTheme.bodySmall,
+                    '1–${result.previousMonthCutoffDay} $previousShort',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: AppTheme.inkSecondary,
+                    ),
                   ),
                 ],
               ),
@@ -97,30 +126,29 @@ class MomComparisonCard extends ConsumerWidget {
             _DeltaBadge(result: result),
           ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         Row(
           children: [
             Expanded(
               child: _SpendStat(
-                label: 'Bulan ini (sd tgl ${result.referenceDay})',
+                label: '$currentShort (sd tgl ${result.referenceDay})',
                 amount: result.currentMonthSpendToDayX,
-                color: currentColor,
+                emphasized: true,
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
             Expanded(
               child: _SpendStat(
-                label:
-                    'Bulan lalu (sd tgl ${result.previousMonthCutoffDay})',
+                label: '$previousShort (sd tgl ${result.previousMonthCutoffDay})',
                 amount: result.previousMonthSpendToDayX,
-                color: previousColor,
+                emphasized: false,
               ),
             ),
           ],
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 18),
         SizedBox(
-          height: 200,
+          height: 186,
           child: _CumulativeLineChart(
             series: result.cumulativeSeries,
             currentColor: currentColor,
@@ -136,12 +164,12 @@ class MomComparisonCard extends ConsumerWidget {
           children: [
             _LegendItem(
               color: currentColor,
-              label: 'Bulan Ini ($currentShort)',
+              label: 'Periode ini ($currentShort)',
               dashed: false,
             ),
             _LegendItem(
               color: previousColor,
-              label: 'Bulan Lalu ($previousShort)',
+              label: 'Bulan lalu ($previousShort)',
               dashed: true,
             ),
           ],
@@ -150,36 +178,36 @@ class MomComparisonCard extends ConsumerWidget {
     );
   }
 
-  /// Warna & label badge delta MoM.
+  /// Warna & label badge delta MoM dengan copy ramah Gen Z.
   static ({Color color, IconData icon, String label}) deltaStyle(
     MomComparisonResult result,
   ) {
     final delta = result.deltaPercentage;
     if (delta == null) {
       return (
-        color: _orangeColor,
-        icon: Icons.fiber_new_rounded,
-        label: 'Baru (bulan lalu Rp0)',
+        color: AppTheme.primaryTeal,
+        icon: Icons.auto_awesome_rounded,
+        label: 'Baru mulai nih',
       );
     }
     if (delta < 0) {
       return (
         color: _greenColor,
-        icon: Icons.trending_down_rounded,
-        label: '${AnalyticsFormatters.percent(delta)} lebih hemat',
+        icon: Icons.south_east_rounded,
+        label: 'Hemat ${AnalyticsFormatters.percent(delta)}!',
       );
     }
     if (delta > 0) {
       return (
         color: delta >= 10 ? _redColor : _orangeColor,
-        icon: Icons.trending_up_rounded,
-        label: '${AnalyticsFormatters.percent(delta)} lebih boros',
+        icon: Icons.north_east_rounded,
+        label: 'Naik ${AnalyticsFormatters.percent(delta)}',
       );
     }
     return (
       color: _neutralColor,
       icon: Icons.trending_flat_rounded,
-      label: 'Sama (0%)',
+      label: 'Stabil (0%)',
     );
   }
 }
@@ -193,16 +221,16 @@ class _DeltaBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final style = MomComparisonCard.deltaStyle(result);
     return Container(
-      constraints: const BoxConstraints(maxWidth: 170),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      constraints: const BoxConstraints(maxWidth: 156),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: style.color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(20),
+        color: style.color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(style.icon, size: 16, color: style.color),
+          Icon(style.icon, size: 14, color: style.color),
           const SizedBox(width: 4),
           Flexible(
             child: Text(
@@ -210,7 +238,8 @@ class _DeltaBadge extends StatelessWidget {
               style: TextStyle(
                 color: style.color,
                 fontWeight: FontWeight.w700,
-                fontSize: 12,
+                fontSize: 11.5,
+                fontFeatures: AppTheme.tabularFigures,
               ),
               overflow: TextOverflow.ellipsis,
             ),
@@ -225,35 +254,51 @@ class _SpendStat extends StatelessWidget {
   const _SpendStat({
     required this.label,
     required this.amount,
-    required this.color,
+    required this.emphasized,
   });
 
   final String label;
   final int amount;
-  final Color color;
+  final bool emphasized;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(12),
+        color: emphasized
+            ? AppTheme.tealTint.withValues(alpha: 0.6)
+            : AppTheme.mutedSurface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: emphasized
+              ? AppTheme.primaryTeal.withValues(alpha: 0.22)
+              : AppTheme.coolBorder,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: theme.textTheme.labelSmall),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+              color: AppTheme.inkSecondary,
+            ),
+          ),
           const SizedBox(height: 4),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: Text(
               CurrencyFormatter.formatRupiah(amount),
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-                color: color,
+              style: AppTheme.numericStyle(
+                fontSize: 15.5,
+                fontWeight: FontWeight.w800,
+                color: emphasized ? AppTheme.primaryTeal : AppTheme.inkSecondary,
               ),
             ),
           ),
@@ -280,20 +325,39 @@ class _LegendItem extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         SizedBox(
-          width: 22,
+          width: 20,
           height: 3,
           child: dashed
               ? Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: List.generate(
                     3,
-                    (_) => Container(width: 5, height: 3, color: color),
+                    (_) => Container(
+                      width: 5,
+                      height: 2.5,
+                      decoration: BoxDecoration(
+                        color: color,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
                   ),
                 )
-              : Container(color: color),
+              : Container(
+                  decoration: BoxDecoration(
+                    color: color,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
         ),
         const SizedBox(width: 6),
-        Text(label, style: Theme.of(context).textTheme.labelSmall),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w500,
+            color: AppTheme.inkSecondary,
+          ),
+        ),
       ],
     );
   }
@@ -314,7 +378,6 @@ class _CumulativeLineChart extends StatelessWidget {
   final String currentLabel;
   final String previousLabel;
 
-  /// Interval "cantik" (1, 2, 2.5, 5 × 10^n) untuk sumbu Y.
   static double _niceInterval(double rawInterval) {
     if (rawInterval <= 0) return 1;
     final exponent = (math.log(rawInterval) / math.ln10).floor();
@@ -337,10 +400,12 @@ class _CumulativeLineChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     if (series.isEmpty) {
-      return Center(
-        child: Text('Belum ada data', style: theme.textTheme.bodySmall),
+      return const Center(
+        child: Text(
+          'Belum ada data',
+          style: TextStyle(color: AppTheme.inkSecondary, fontSize: 13),
+        ),
       );
     }
 
@@ -375,9 +440,11 @@ class _CumulativeLineChart extends StatelessWidget {
         FlSpot(p.day.toDouble(), p.previousMonthCumulative.toDouble()),
     ];
 
-    final labelStyle = theme.textTheme.labelSmall?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
+    const labelStyle = TextStyle(
+      color: AppTheme.inkTertiary,
       fontSize: 10,
+      fontWeight: FontWeight.w500,
+      fontFeatures: AppTheme.tabularFigures,
     );
 
     return LineChart(
@@ -392,9 +459,9 @@ class _CumulativeLineChart extends StatelessWidget {
             isCurved: true,
             preventCurveOverShooting: true,
             color: previousColor,
-            barWidth: 2,
+            barWidth: 1.8,
             isStrokeCapRound: true,
-            dashArray: const [6, 4],
+            dashArray: const [5, 4],
             dotData: const FlDotData(show: false),
           ),
           LineChartBarData(
@@ -402,12 +469,19 @@ class _CumulativeLineChart extends StatelessWidget {
             isCurved: true,
             preventCurveOverShooting: true,
             color: currentColor,
-            barWidth: 3,
+            barWidth: 2.8,
             isStrokeCapRound: true,
             dotData: const FlDotData(show: false),
             belowBarData: BarAreaData(
               show: true,
-              color: currentColor.withValues(alpha: 0.12),
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  AppTheme.tealTint.withValues(alpha: 0.95),
+                  AppTheme.tealTint.withValues(alpha: 0.0),
+                ],
+              ),
             ),
           ),
         ],
@@ -415,9 +489,10 @@ class _CumulativeLineChart extends StatelessWidget {
           show: true,
           drawVerticalLine: false,
           horizontalInterval: yInterval,
-          getDrawingHorizontalLine: (value) => FlLine(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+          getDrawingHorizontalLine: (value) => const FlLine(
+            color: AppTheme.dividerColor,
             strokeWidth: 1,
+            dashArray: [4, 4],
           ),
         ),
         borderData: FlBorderData(show: false),
@@ -469,7 +544,8 @@ class _CumulativeLineChart extends StatelessWidget {
         ),
         lineTouchData: LineTouchData(
           touchTooltipData: LineTouchTooltipData(
-            getTooltipColor: (_) => theme.colorScheme.inverseSurface,
+            tooltipBorderRadius: BorderRadius.circular(10),
+            getTooltipColor: (_) => AppTheme.inkPrimary,
             getTooltipItems: (touchedSpots) {
               return touchedSpots.map((spot) {
                 final isCurrent = spot.barIndex == 1;
@@ -479,9 +555,10 @@ class _CumulativeLineChart extends StatelessWidget {
                   '$prefix$label: '
                   '${CurrencyFormatter.formatRupiah(spot.y.round())}',
                   TextStyle(
-                    color: theme.colorScheme.onInverseSurface,
+                    color: Colors.white,
                     fontSize: 11,
                     fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
+                    fontFeatures: AppTheme.tabularFigures,
                   ),
                 );
               }).toList();

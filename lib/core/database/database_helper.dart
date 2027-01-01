@@ -262,9 +262,15 @@ class DatabaseHelper {
     if (wallets.isEmpty) return null;
 
     if (packageName != null && packageName.isNotEmpty) {
+      final normalizedPkg = AppConstants.normalizePackageName(
+        packageName,
+      ).toLowerCase();
       for (final w in wallets) {
         if (w.packageNameHint != null &&
-            w.packageNameHint!.toLowerCase() == packageName.toLowerCase()) {
+            AppConstants.normalizePackageName(
+                  w.packageNameHint!,
+                ).toLowerCase() ==
+                normalizedPkg) {
           return w;
         }
       }

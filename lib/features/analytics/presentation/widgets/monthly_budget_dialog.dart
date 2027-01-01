@@ -1,53 +1,43 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:solar_iconkit/solar_iconkit.dart';
 
 import '../../../../core/models/monthly_budget.dart';
 import '../../../../core/providers/core_providers.dart';
+import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/rupiah_input_formatter.dart';
 import '../../domain/finance_metrics_calculator.dart';
+import '../analytics_formatters.dart';
 import '../providers/analytics_providers.dart';
 
-/// Formatter input Rupiah dengan pemisah ribuan (contoh: `3.000.000`).
-class RupiahInputFormatter extends TextInputFormatter {
-  const RupiahInputFormatter();
-
-  static const int _maxDigits = 13;
-
-  @override
-  TextEditingValue formatEditUpdate(
-    TextEditingValue oldValue,
-    TextEditingValue newValue,
-  ) {
-    final digits = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
-    if (digits.isEmpty) {
-      return const TextEditingValue(text: '');
-    }
-    if (digits.length > _maxDigits) {
-      return oldValue;
-    }
-    final value = int.tryParse(digits) ?? 0;
-    final formatted = CurrencyFormatter.formatNumber(value);
-    return TextEditingValue(
-      text: formatted,
-      selection: TextSelection.collapsed(offset: formatted.length),
-    );
-  }
-}
-
-/// Membuka dialog cepat pengaturan Target Anggaran & Pengeluaran Tetap
-/// bulan berjalan. Mengembalikan `true` bila tersimpan.
-Future<bool> showMonthlyBudgetDialog(BuildContext context, WidgetRef ref) async {
+/// Membuka dialog cepat pengaturan Target Anggaran & Pengeluaran Tetap.
+/// Secara default memakai bulan berjalan; [referenceDate] dapat diisi untuk
+/// mengedit anggaran bulan tertentu. Mengembalikan `true` bila tersimpan.
+Future<bool> showMonthlyBudgetDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  DateTime? referenceDate,
+}) async {
   MonthlyBudget? existing;
   try {
-    existing = await ref.read(currentMonthlyBudgetProvider.future);
+    if (referenceDate == null) {
+      existing = await ref.read(currentMonthlyBudgetProvider.future);
+    } else {
+      final db = ref.read(databaseHelperProvider);
+      final ym = FinanceMetricsCalculator.formatYearMonth(referenceDate);
+      existing = await db.getMonthlyBudget(ym);
+    }
   } catch (_) {
     existing = null;
   }
   if (!context.mounted) return false;
   final saved = await showDialog<bool>(
     context: context,
-    builder: (_) => MonthlyBudgetDialog(existing: existing),
+    builder: (_) => MonthlyBudgetDialog(
+      existing: existing,
+      referenceDate: referenceDate,
+    ),
   );
   return saved ?? false;
 }
@@ -71,6 +61,8 @@ class _MonthlyBudgetDialogState extends ConsumerState<MonthlyBudgetDialog> {
   late final TextEditingController _fixedController;
   bool _saving = false;
   String? _errorText;
+  MonthlyBudget? _previousMonthBudget;
+  bool _carryoverApplied = false;
 
   late final DateTime _reference;
   late final String _yearMonth;
@@ -93,6 +85,35 @@ class _MonthlyBudgetDialogState extends ConsumerState<MonthlyBudgetDialog> {
     );
     _limitController.addListener(_onChanged);
     _fixedController.addListener(_onChanged);
+
+    if (existing == null) {
+      _loadPreviousMonthBudget();
+    }
+  }
+
+  Future<void> _loadPreviousMonthBudget() async {
+    try {
+      final db = ref.read(databaseHelperProvider);
+      final prevDate = DateTime(_reference.year, _reference.month - 1, 1);
+      final prevYearMonth = FinanceMetricsCalculator.formatYearMonth(prevDate);
+      final prevBudget = await db.getMonthlyBudget(prevYearMonth);
+      if (!mounted) return;
+      if (prevBudget != null && prevBudget.totalLimit > 0) {
+        setState(() => _previousMonthBudget = prevBudget);
+      }
+    } catch (_) {
+      // Abaikan jika gagal membaca anggaran bulan lalu.
+    }
+  }
+
+  void _applyCarryover() {
+    final prev = _previousMonthBudget;
+    if (prev == null) return;
+    _limitController.text = CurrencyFormatter.formatNumber(prev.totalLimit);
+    _fixedController.text = prev.fixedExpenses > 0
+        ? CurrencyFormatter.formatNumber(prev.fixedExpenses)
+        : '';
+    setState(() => _carryoverApplied = true);
   }
 
   MonthlyBudget? get _matchingExisting {
@@ -112,8 +133,8 @@ class _MonthlyBudgetDialogState extends ConsumerState<MonthlyBudgetDialog> {
     super.dispose();
   }
 
-  int get _limit => CurrencyFormatter.parseDigits(_limitController.text);
-  int get _fixed => CurrencyFormatter.parseDigits(_fixedController.text);
+  int get _limit => RupiahInputFormatter.parse(_limitController.text);
+  int get _fixed => RupiahInputFormatter.parse(_fixedController.text);
 
   Future<void> _save() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
@@ -150,15 +171,45 @@ class _MonthlyBudgetDialogState extends ConsumerState<MonthlyBudgetDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final flexible = _limit - _fixed;
     final days = FinanceMetricsCalculator.daysInMonth(
       _reference.year,
       _reference.month,
     );
+    final periodLabel = AnalyticsFormatters.yearMonthLabel(_yearMonth);
 
     return AlertDialog(
-      title: const Text('Target Anggaran Bulanan'),
+      title: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: AppTheme.tealTint,
+              borderRadius: BorderRadius.circular(11),
+            ),
+            alignment: Alignment.center,
+            child: const SolarIcon(
+              SolarIcons.walletMoney,
+              style: SolarIconStyle.boldDuotone,
+              size: 19,
+              color: AppTheme.primaryTeal,
+            ),
+          ),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Text(
+              'Target Anggaran Bulanan',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.3,
+                color: AppTheme.inkPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
       content: SingleChildScrollView(
         child: Form(
           key: _formKey,
@@ -167,19 +218,82 @@ class _MonthlyBudgetDialogState extends ConsumerState<MonthlyBudgetDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Periode $_yearMonth ($days hari)',
-                style: theme.textTheme.bodySmall,
+                'Periode $periodLabel ($days hari)',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: AppTheme.inkSecondary,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
+              if (_matchingExisting == null &&
+                  _previousMonthBudget != null) ...[
+                const SizedBox(height: 12),
+                Material(
+                  color: _carryoverApplied
+                      ? AppTheme.incomeTint
+                      : AppTheme.tealTint,
+                  borderRadius: BorderRadius.circular(999),
+                  child: InkWell(
+                    onTap: _saving ? null : _applyCarryover,
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: _carryoverApplied
+                              ? AppTheme.incomeGreen.withValues(alpha: 0.35)
+                              : AppTheme.primaryTeal.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SolarIcon(
+                            _carryoverApplied
+                                ? SolarIcons.checkCircle
+                                : SolarIcons.refresh,
+                            style: SolarIconStyle.boldDuotone,
+                            size: 16,
+                            color: _carryoverApplied
+                                ? AppTheme.incomeGreen
+                                : AppTheme.primaryTeal,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              'Salin anggaran bulan lalu (${CurrencyFormatter.formatRupiah(_previousMonthBudget!.totalLimit)})',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: _carryoverApplied
+                                    ? AppTheme.incomeGreen
+                                    : AppTheme.primaryTeal,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               TextFormField(
                 controller: _limitController,
                 enabled: !_saving,
                 keyboardType: TextInputType.number,
                 inputFormatters: const [RupiahInputFormatter()],
+                style: AppTheme.numericStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                ),
                 decoration: const InputDecoration(
                   labelText: 'Target Anggaran (total)',
                   prefixText: 'Rp ',
-                  border: OutlineInputBorder(),
                   helperText: 'Total batas pengeluaran bulan ini',
                 ),
                 validator: (_) {
@@ -187,16 +301,19 @@ class _MonthlyBudgetDialogState extends ConsumerState<MonthlyBudgetDialog> {
                   return null;
                 },
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               TextFormField(
                 controller: _fixedController,
                 enabled: !_saving,
                 keyboardType: TextInputType.number,
                 inputFormatters: const [RupiahInputFormatter()],
+                style: AppTheme.numericStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                ),
                 decoration: const InputDecoration(
                   labelText: 'Pengeluaran Tetap',
                   prefixText: 'Rp ',
-                  border: OutlineInputBorder(),
                   helperText: 'Kos, cicilan, langganan, tagihan rutin',
                 ),
                 validator: (_) {
@@ -210,31 +327,47 @@ class _MonthlyBudgetDialogState extends ConsumerState<MonthlyBudgetDialog> {
               const SizedBox(height: 16),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(13),
                 decoration: BoxDecoration(
-                  color: theme.colorScheme.primaryContainer.withValues(
-                    alpha: 0.5,
+                  color: flexible < 0
+                      ? AppTheme.expenseTint
+                      : AppTheme.tealTint.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: flexible < 0
+                        ? AppTheme.expenseRed.withValues(alpha: 0.25)
+                        : AppTheme.primaryTeal.withValues(alpha: 0.22),
                   ),
-                  borderRadius: BorderRadius.circular(12),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    const Text(
                       'Anggaran fleksibel untuk jajan',
-                      style: theme.textTheme.labelMedium,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.inkSecondary,
+                      ),
                     ),
                     const SizedBox(height: 4),
                     Text(
                       CurrencyFormatter.formatRupiah(flexible),
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color: flexible < 0 ? theme.colorScheme.error : null,
+                      style: AppTheme.numericStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: flexible < 0
+                            ? AppTheme.expenseRed
+                            : AppTheme.primaryTeal,
                       ),
                     ),
+                    const SizedBox(height: 2),
                     Text(
                       '≈ ${CurrencyFormatter.formatRupiah(flexible > 0 ? flexible ~/ days : 0)} / hari',
-                      style: theme.textTheme.bodySmall,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.inkSecondary,
+                      ),
                     ),
                   ],
                 ),
@@ -243,7 +376,10 @@ class _MonthlyBudgetDialogState extends ConsumerState<MonthlyBudgetDialog> {
                 const SizedBox(height: 12),
                 Text(
                   _errorText!,
-                  style: TextStyle(color: theme.colorScheme.error),
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AppTheme.expenseRed,
+                  ),
                 ),
               ],
             ],
@@ -261,7 +397,10 @@ class _MonthlyBudgetDialogState extends ConsumerState<MonthlyBudgetDialog> {
               ? const SizedBox(
                   width: 18,
                   height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
                 )
               : const Text('Simpan'),
         ),

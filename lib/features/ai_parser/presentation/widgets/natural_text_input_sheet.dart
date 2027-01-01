@@ -1,23 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:solar_iconkit/solar_iconkit.dart';
 
 import '../../../../core/models/category_model.dart';
 import '../../../../core/models/wallet.dart';
 import '../../../../core/providers/core_providers.dart';
+import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/rupiah_input_formatter.dart';
+import '../../../../core/widgets/category_icon_badge.dart';
+import '../../../../core/widgets/wallet_brand_badge.dart';
 import '../../../notifications/domain/privacy_gate.dart';
 import '../../data/ai_parsing_service.dart';
 import '../../domain/parsed_transaction_draft.dart';
 import '../providers/ai_parser_providers.dart';
 
 /// Opens the bottom sheet for natural Indonesian text entry + 1-tap AI
-/// confirmation flow (`MVP Blueprint` Alur 3).
+/// confirmation flow (`MVP Blueprint` Alur 3) with inline quick-edit.
 Future<void> showNaturalTextInputSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    backgroundColor: Colors.transparent,
+    showDragHandle: true,
     builder: (context) => const NaturalTextInputSheet(),
   );
 }
@@ -38,6 +43,9 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
   ];
 
   final TextEditingController _textController = TextEditingController();
+  final TextEditingController _amountController = TextEditingController();
+  final TextEditingController _merchantController = TextEditingController();
+  final TextEditingController _noteController = TextEditingController();
   final FocusNode _focusNode = FocusNode();
 
   bool _isAnalyzing = false;
@@ -47,7 +55,8 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
 
   ParsedTransactionDraft? _draft;
   List<Wallet> _wallets = const [];
-  List<CategoryModel> _categories = const [];
+  List<CategoryModel> _allCategories = const [];
+  String _editType = 'expense';
   int? _selectedWalletId;
   int? _selectedCategoryId;
   bool _needsReview = false;
@@ -55,8 +64,16 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
   @override
   void dispose() {
     _textController.dispose();
+    _amountController.dispose();
+    _merchantController.dispose();
+    _noteController.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  List<CategoryModel> get _filteredCategories {
+    if (_editType == 'transfer') return const [];
+    return _allCategories.where((c) => c.type == _editType).toList();
   }
 
   Future<void> _analyzeText() async {
@@ -129,10 +146,8 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
           await db.findWalletByHintOrPackage(walletHint: draft.walletHint) ??
           wallets.first;
 
+      final allCategories = await db.getCategories();
       final categoryType = draft.type == 'income' ? 'income' : 'expense';
-      final categories = draft.type == 'transfer'
-          ? <CategoryModel>[]
-          : await db.getCategories(type: categoryType);
       final suggestedCategory = draft.type == 'transfer'
           ? null
           : await db.findCategoryByHint(
@@ -141,11 +156,18 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
             );
 
       if (!mounted) return;
+      _amountController.text = draft.amount > 0
+          ? CurrencyFormatter.formatNumber(draft.amount)
+          : '';
+      _merchantController.text = draft.merchant ?? '';
+      _noteController.text = draft.note ?? '';
+
       setState(() {
         _isAnalyzing = false;
         _draft = draft;
+        _editType = draft.type;
         _wallets = wallets;
-        _categories = categories;
+        _allCategories = allCategories;
         _selectedWalletId = suggestedWallet.id;
         _selectedCategoryId = suggestedCategory?.id;
         _needsReview = draft.needsReview || draft.amount <= 0;
@@ -182,6 +204,33 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
     final draft = _draft;
     if (draft == null || _isSaving) return;
 
+    final editedAmount = RupiahInputFormatter.parse(_amountController.text);
+    if (editedAmount <= 0) {
+      setState(() {
+        _errorMessage = 'Nominal harus lebih dari 0 sebelum disimpan.';
+      });
+      return;
+    }
+
+    final editedMerchant = _merchantController.text.trim();
+    final editedNote = _noteController.text.trim();
+    final effectiveCategoryId =
+        _editType == 'transfer' ||
+            !_filteredCategories.any((c) => c.id == _selectedCategoryId)
+        ? null
+        : _selectedCategoryId;
+
+    final finalDraft = ParsedTransactionDraft(
+      isFinancialTransaction: true,
+      type: _editType,
+      amount: editedAmount,
+      walletHint: draft.walletHint,
+      categoryHint: draft.categoryHint,
+      merchant: editedMerchant.isEmpty ? null : editedMerchant,
+      note: editedNote.isEmpty ? null : editedNote,
+      needsReview: false,
+    );
+
     setState(() {
       _isSaving = true;
       _errorMessage = null;
@@ -190,12 +239,12 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
     try {
       final queueRunner = ref.read(offlineQueueRunnerProvider);
       await queueRunner.saveParsedDraft(
-        draft: draft,
+        draft: finalDraft,
         rawText: _textController.text.trim(),
         source: 'natural_text',
         overrideWalletId: _selectedWalletId,
-        overrideCategoryId: _selectedCategoryId,
-        overrideNeedsReview: _needsReview,
+        overrideCategoryId: effectiveCategoryId,
+        overrideNeedsReview: false,
       );
 
       if (!mounted) return;
@@ -204,7 +253,7 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
       messenger?.showSnackBar(
         SnackBar(
           content: Text(
-            'Transaksi ${CurrencyFormatter.formatRupiah(draft.amount)} berhasil dicatat!',
+            'Transaksi ${CurrencyFormatter.formatRupiah(editedAmount)} berhasil dicatat!',
           ),
         ),
       );
@@ -228,50 +277,51 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      padding: EdgeInsets.fromLTRB(20, 12, 20, 20 + bottomInset),
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + bottomInset),
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: colorScheme.outlineVariant,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
             Row(
               children: [
-                Icon(Icons.auto_awesome_rounded, color: colorScheme.primary),
-                const SizedBox(width: 10),
-                Expanded(
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: AppTheme.tealTint,
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  alignment: Alignment.center,
+                  child: const SolarIcon(
+                    SolarIcons.starsMinimalistic,
+                    style: SolarIconStyle.boldDuotone,
+                    size: 22,
+                    color: AppTheme.primaryTeal,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Catat Cepat via AI',
-                        style: theme.textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
+                        'Ketik Santai AI',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.4,
+                          color: AppTheme.inkPrimary,
                         ),
                       ),
                       Text(
-                        'Ketik santai dalam bahasa Indonesia, konfirmasi 1 ketuk.',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
+                        'Ketik santai dalam bahasa Indonesia, koreksi cepat lalu simpan.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.inkSecondary,
                         ),
                       ),
                     ],
@@ -279,7 +329,12 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
                 ),
                 IconButton(
                   onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.close_rounded),
+                  icon: const SolarIcon(
+                    SolarIcons.closeCircle,
+                    style: SolarIconStyle.linear,
+                    size: 22,
+                    color: AppTheme.inkSecondary,
+                  ),
                   tooltip: 'Tutup',
                 ),
               ],
@@ -293,17 +348,17 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
                 maxLines: 4,
                 textInputAction: TextInputAction.done,
                 onSubmitted: (_) => _analyzeText(),
-                decoration: InputDecoration(
+                decoration: const InputDecoration(
                   hintText: 'Contoh: nasi padang 24rb tunai',
-                  filled: true,
-                  fillColor: colorScheme.surfaceContainerHighest.withValues(
-                    alpha: 0.45,
+                  prefixIcon: Padding(
+                    padding: EdgeInsets.all(12),
+                    child: SolarIcon(
+                      SolarIcons.magicWand3,
+                      style: SolarIconStyle.boldDuotone,
+                      size: 20,
+                      color: AppTheme.primaryTeal,
+                    ),
                   ),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: BorderSide.none,
-                  ),
-                  prefixIcon: const Icon(Icons.edit_note_rounded),
                 ),
               ),
               const SizedBox(height: 10),
@@ -314,6 +369,12 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
                     .map(
                       (sample) => ActionChip(
                         label: Text(sample),
+                        avatar: const SolarIcon(
+                          SolarIcons.starsMinimalistic,
+                          style: SolarIconStyle.linear,
+                          size: 14,
+                          color: AppTheme.primaryTeal,
+                        ),
                         onPressed: _isAnalyzing
                             ? null
                             : () {
@@ -330,36 +391,35 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
               const SizedBox(height: 16),
               FilledButton.icon(
                 onPressed: _isAnalyzing ? null : _analyzeText,
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
                 icon: _isAnalyzing
-                    ? SizedBox(
+                    ? const SizedBox(
                         width: 18,
                         height: 18,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: colorScheme.onPrimary,
+                          color: Colors.white,
                         ),
                       )
-                    : const Icon(Icons.bolt_rounded),
+                    : const SolarIcon(
+                        SolarIcons.bolt,
+                        style: SolarIconStyle.boldDuotone,
+                        size: 18,
+                        color: Colors.white,
+                      ),
                 label: Text(_isAnalyzing ? 'Menganalisis...' : 'Analisis AI'),
               ),
             ] else ...[
-              _buildConfirmationCard(context, _draft!),
+              _buildConfirmationCard(context),
             ],
             if (_queuedMessage != null) ...[
               const SizedBox(height: 14),
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: Colors.amber.withValues(alpha: 0.14),
+                  color: AppTheme.warningTint,
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: Colors.amber.withValues(alpha: 0.45),
+                    color: AppTheme.warningAmber.withValues(alpha: 0.35),
                   ),
                 ),
                 child: Column(
@@ -368,20 +428,26 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Icon(
-                          Icons.cloud_off_rounded,
-                          color: Colors.amber,
+                        const SolarIcon(
+                          SolarIcons.cloudUpload,
+                          style: SolarIconStyle.boldDuotone,
+                          size: 20,
+                          color: AppTheme.warningAmber,
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
                             _queuedMessage!,
-                            style: theme.textTheme.bodyMedium,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: AppTheme.inkPrimary,
+                              height: 1.4,
+                            ),
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     Align(
                       alignment: Alignment.centerRight,
                       child: TextButton(
@@ -398,23 +464,29 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: colorScheme.errorContainer.withValues(alpha: 0.65),
-                  borderRadius: BorderRadius.circular(12),
+                  color: AppTheme.expenseTint,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: AppTheme.expenseRed.withValues(alpha: 0.25),
+                  ),
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      Icons.error_outline_rounded,
-                      color: colorScheme.onErrorContainer,
-                      size: 20,
+                    const SolarIcon(
+                      SolarIcons.infoCircle,
+                      style: SolarIconStyle.boldDuotone,
+                      size: 19,
+                      color: AppTheme.expenseRed,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         _errorMessage!,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colorScheme.onErrorContainer,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: AppTheme.expenseRed,
+                          height: 1.35,
                         ),
                       ),
                     ),
@@ -428,28 +500,24 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
     );
   }
 
-  Widget _buildConfirmationCard(
-    BuildContext context,
-    ParsedTransactionDraft draft,
-  ) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    final (typeLabel, typeColor) = switch (draft.type) {
-      'income' => ('Pemasukan', const Color(0xFF10B981)),
-      'transfer' => ('Transfer', const Color(0xFF3B82F6)),
-      _ => ('Pengeluaran', const Color(0xFFEF4444)),
+  Widget _buildConfirmationCard(BuildContext context) {
+    final (typeLabel, typeColor, typeTint) = switch (_editType) {
+      'income' => ('Pemasukan', AppTheme.incomeGreen, AppTheme.incomeTint),
+      'transfer' => ('Transfer', AppTheme.primaryTeal, AppTheme.tealTint),
+      _ => ('Pengeluaran', AppTheme.expenseRed, AppTheme.expenseTint),
     };
+
+    final categories = _filteredCategories;
+    final matchingCategoryId = categories.any((c) => c.id == _selectedCategoryId)
+        ? _selectedCategoryId
+        : null;
+    final matchingWalletId = _wallets.any((w) => w.id == _selectedWalletId)
+        ? _selectedWalletId
+        : (_wallets.isNotEmpty ? _wallets.first.id : null);
 
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.6),
-        ),
-      ),
+      decoration: AppTheme.cardDecoration(radius: 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -461,41 +529,55 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
                   vertical: 4,
                 ),
                 decoration: BoxDecoration(
-                  color: typeColor.withValues(alpha: 0.14),
+                  color: typeTint,
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
                   typeLabel,
-                  style: theme.textTheme.labelMedium?.copyWith(
+                  style: TextStyle(
                     color: typeColor,
                     fontWeight: FontWeight.w700,
+                    fontSize: 11.5,
                   ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Edit langsung bila perlu',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: AppTheme.inkTertiary,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
               if (_needsReview)
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
+                    horizontal: 9,
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: Colors.amber.withValues(alpha: 0.18),
+                    color: AppTheme.warningTint,
                     borderRadius: BorderRadius.circular(20),
                   ),
-                  child: Row(
+                  child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(
-                        Icons.flag_rounded,
-                        size: 14,
-                        color: Colors.amber,
+                      SolarIcon(
+                        SolarIcons.infoCircle,
+                        style: SolarIconStyle.boldDuotone,
+                        size: 13,
+                        color: AppTheme.warningAmber,
                       ),
-                      const SizedBox(width: 4),
+                      SizedBox(width: 4),
                       Text(
                         'Perlu Cek',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: Colors.amber.shade900,
+                        style: TextStyle(
+                          color: AppTheme.warningAmber,
+                          fontSize: 11,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -505,67 +587,192 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
             ],
           ),
           const SizedBox(height: 12),
-          Text(
-            CurrencyFormatter.formatRupiah(draft.amount),
-            style: theme.textTheme.headlineMedium?.copyWith(
+          // Inline type selector
+          Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: AppTheme.mutedSurface,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                for (final opt in const [
+                  ('expense', 'Keluar', AppTheme.expenseRed),
+                  ('income', 'Masuk', AppTheme.incomeGreen),
+                  ('transfer', 'Transfer', AppTheme.primaryTeal),
+                ])
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: _isSaving
+                          ? null
+                          : () {
+                              setState(() {
+                                _editType = opt.$1;
+                                if (_editType == 'transfer') {
+                                  _selectedCategoryId = null;
+                                } else if (!_filteredCategories.any(
+                                  (c) => c.id == _selectedCategoryId,
+                                )) {
+                                  _selectedCategoryId =
+                                      _filteredCategories.isNotEmpty
+                                      ? _filteredCategories.first.id
+                                      : null;
+                                }
+                              });
+                            },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 140),
+                        padding: const EdgeInsets.symmetric(vertical: 7),
+                        decoration: BoxDecoration(
+                          color: _editType == opt.$1
+                              ? AppTheme.cardSurface
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(9),
+                          border: _editType == opt.$1
+                              ? Border.all(
+                                  color: opt.$3.withValues(alpha: 0.35),
+                                )
+                              : null,
+                        ),
+                        child: Text(
+                          opt.$2,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: _editType == opt.$1
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            color: _editType == opt.$1
+                                ? opt.$3
+                                : AppTheme.inkSecondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          // Inline editable amount
+          TextField(
+            controller: _amountController,
+            enabled: !_isSaving,
+            keyboardType: TextInputType.number,
+            inputFormatters: const [RupiahInputFormatter()],
+            style: AppTheme.numericStyle(
+              fontSize: 22,
               fontWeight: FontWeight.w800,
               color: typeColor,
             ),
-          ),
-          const SizedBox(height: 12),
-          _SummaryRow(
-            icon: Icons.storefront_rounded,
-            label: 'Merchant',
-            value: draft.merchant ?? '-',
-          ),
-          if (draft.note != null && draft.note!.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            _SummaryRow(
-              icon: Icons.notes_rounded,
-              label: 'Catatan',
-              value: draft.note!,
+            onChanged: (_) {
+              if (_errorMessage != null) {
+                setState(() => _errorMessage = null);
+              }
+            },
+            decoration: const InputDecoration(
+              labelText: 'Nominal',
+              prefixText: 'Rp ',
+              hintText: '0',
             ),
-          ],
-          const SizedBox(height: 12),
+          ),
+          const SizedBox(height: 10),
+          // Inline editable merchant
+          TextField(
+            controller: _merchantController,
+            enabled: !_isSaving,
+            textCapitalization: TextCapitalization.words,
+            decoration: const InputDecoration(
+              labelText: 'Merchant / Judul',
+              hintText: 'Contoh: Warung Padang',
+            ),
+          ),
+          const SizedBox(height: 10),
+          // Inline editable note
+          TextField(
+            controller: _noteController,
+            enabled: !_isSaving,
+            maxLines: 2,
+            minLines: 1,
+            decoration: const InputDecoration(
+              labelText: 'Catatan (opsional)',
+              hintText: 'Tambahkan detail singkat',
+            ),
+          ),
+          const SizedBox(height: 10),
           if (_wallets.isNotEmpty)
-            _DropdownSelectorRow<int>(
-              label: 'Dompet',
-              icon: Icons.account_balance_wallet_rounded,
-              value: _selectedWalletId,
+            DropdownButtonFormField<int>(
+              key: ValueKey('ai-wallet-$matchingWalletId'),
+              initialValue: matchingWalletId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Dompet'),
               items: _wallets
                   .where((w) => w.id != null)
                   .map(
                     (w) => DropdownMenuItem<int>(
                       value: w.id!,
-                      child: Text(
-                        '${w.name} (${CurrencyFormatter.formatRupiah(w.balance)})',
-                        overflow: TextOverflow.ellipsis,
+                      child: Row(
+                        children: [
+                          WalletBrandBadge.fromWallet(
+                            w,
+                            size: 22,
+                            borderRadius: 6,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${w.name} (${CurrencyFormatter.formatRupiah(w.balance)})',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 13.5),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   )
                   .toList(),
-              onChanged: (value) {
-                setState(() => _selectedWalletId = value);
-              },
+              onChanged: _isSaving
+                  ? null
+                  : (value) => setState(() => _selectedWalletId = value),
             ),
-          if (draft.type != 'transfer' && _categories.isNotEmpty) ...[
+          if (_editType != 'transfer' && categories.isNotEmpty) ...[
             const SizedBox(height: 10),
-            _DropdownSelectorRow<int>(
-              label: 'Kategori',
-              icon: Icons.category_rounded,
-              value: _selectedCategoryId,
-              items: _categories
-                  .where((c) => c.id != null)
-                  .map(
-                    (c) => DropdownMenuItem<int>(
-                      value: c.id!,
-                      child: Text(c.name, overflow: TextOverflow.ellipsis),
+            DropdownButtonFormField<int?>(
+              key: ValueKey('ai-cat-$_editType-$matchingCategoryId'),
+              initialValue: matchingCategoryId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Kategori'),
+              items: [
+                const DropdownMenuItem<int?>(
+                  value: null,
+                  child: Text('Tanpa kategori'),
+                ),
+                for (final c in categories.where((c) => c.id != null))
+                  DropdownMenuItem<int?>(
+                    value: c.id!,
+                    child: Row(
+                      children: [
+                        CategoryIconBadge(
+                          iconKey: c.icon,
+                          colorHex: c.colorHex,
+                          size: 22,
+                          borderRadius: 6,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            c.name,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13.5),
+                          ),
+                        ),
+                      ],
                     ),
-                  )
-                  .toList(),
-              onChanged: (value) {
-                setState(() => _selectedCategoryId = value);
-              },
+                  ),
+              ],
+              onChanged: _isSaving
+                  ? null
+                  : (value) => setState(() => _selectedCategoryId = value),
             ),
           ],
           const SizedBox(height: 16),
@@ -575,136 +782,37 @@ class _NaturalTextInputSheetState extends ConsumerState<NaturalTextInputSheet> {
                 onPressed: _isSaving ? null : _resetToInput,
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
+                    horizontal: 14,
                     vertical: 14,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
                   ),
                 ),
                 child: const Text('Ubah Teks'),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
               Expanded(
                 child: FilledButton.icon(
                   onPressed: _isSaving ? null : _confirmAndSave,
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
                   icon: _isSaving
-                      ? SizedBox(
+                      ? const SizedBox(
                           width: 18,
                           height: 18,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: colorScheme.onPrimary,
+                            color: Colors.white,
                           ),
                         )
-                      : const Icon(Icons.check_circle_rounded),
-                  label: Text(_isSaving ? 'Menyimpan...' : 'Simpan (1 Ketuk)'),
+                      : const SolarIcon(
+                          SolarIcons.checkCircle,
+                          style: SolarIconStyle.boldDuotone,
+                          size: 18,
+                          color: Colors.white,
+                        ),
+                  label: Text(
+                    _isSaving ? 'Menyimpan...' : 'Simpan (1 Ketuk)',
+                  ),
                 ),
               ),
             ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SummaryRow extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String value;
-
-  const _SummaryRow({
-    required this.icon,
-    required this.label,
-    required this.value,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    return Row(
-      children: [
-        Icon(icon, size: 18, color: colorScheme.onSurfaceVariant),
-        const SizedBox(width: 8),
-        Text(
-          '$label:',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: colorScheme.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            value,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _DropdownSelectorRow<T> extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final T? value;
-  final List<DropdownMenuItem<T>> items;
-  final ValueChanged<T?> onChanged;
-
-  const _DropdownSelectorRow({
-    required this.label,
-    required this.icon,
-    required this.value,
-    required this.items,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final hasMatchingValue = items.any((item) => item.value == value);
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.7),
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, size: 18, color: colorScheme.primary),
-          const SizedBox(width: 8),
-          Text(
-            label,
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<T>(
-                isExpanded: true,
-                value: hasMatchingValue ? value : null,
-                items: items,
-                onChanged: onChanged,
-              ),
-            ),
           ),
         ],
       ),

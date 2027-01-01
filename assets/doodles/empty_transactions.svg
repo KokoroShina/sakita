@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 140" width="180" height="140" fill="none">
+  <!-- Soft mist blob backdrop -->
+  <path d="M36 96C26 74 34 42 58 30C84 17 125 22 142 46C158 68 152 104 128 116C104 128 48 122 36 96Z" fill="#E0F5F2"/>
+  <!-- Ground sketch line -->
+  <path d="M30 116C64 114 116 114 150 116" stroke="#10201E" stroke-width="2" stroke-linecap="round" stroke-dasharray="6 5" opacity="0.28"/>
+  <!-- Floating mini receipt slip behind wallet -->
+  <path d="M62 48L66 26L114 31L109 53" fill="#FFFFFF" stroke="#10201E" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M74 35H101M73 42H92" stroke="#00A693" stroke-width="2.2" stroke-linecap="round"/>
+  <!-- Main sketched wallet body -->
+  <rect x="44" y="48" width="90" height="60" rx="14" fill="#FFFFFF" stroke="#10201E" stroke-width="2.6"/>
+  <!-- Teal accent wallet top band -->
+  <path d="M44 62C44 54.268 50.268 48 58 48H120C127.732 48 134 54.268 134 62V64H44V62Z" fill="#00A693" stroke="#10201E" stroke-width="2.6"/>
+  <!-- Inner stitched detail -->
+  <path d="M54 98H96" stroke="#00897B" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 4"/>
+  <!-- Wallet clasp flap -->
+  <rect x="104" y="69" width="36" height="22" rx="9" fill="#E0F5F2" stroke="#10201E" stroke-width="2.6"/>
+  <circle cx="116" cy="80" r="4" fill="#F59E0B" stroke="#10201E" stroke-width="2"/>
+  <!-- Happy minimal face on wallet -->
+  <circle cx="71" cy="79" r="2.2" fill="#10201E"/>
+  <circle cx="87" cy="79" r="2.2" fill="#10201E"/>
+  <path d="M75 85C77.5 87.5 80.5 87.5 83 85" stroke="#10201E" stroke-width="2.2" stroke-linecap="round"/>
+  <!-- Sparkles & doodle accents -->
+  <path d="M144 32L146.5 38.5L153 41L146.5 43.5L144 50L141.5 43.5L135 41L141.5 38.5L144 32Z" fill="#F59E0B" stroke="#10201E" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M32 42L34 46.5L38.5 48.5L34 50.5L32 55L30 50.5L25.5 48.5L30 46.5L32 42Z" fill="#00897B"/>
+  <circle cx="148" cy="95" r="3.5" fill="#00A693"/>
+  <circle cx="34" cy="88" r="2.8" stroke="#F59E0B" stroke-width="2"/>
+  <!-- Playful squiggle -->
+  <path d="M124 22C127 18 131 24 134 20" stroke="#00897B" stroke-width="2.2" stroke-linecap="round"/>
+</svg>

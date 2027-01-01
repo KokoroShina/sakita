@@ -4,8 +4,32 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/constants/app_constants.dart';
+import '../../ai_parser/data/ai_parsing_service.dart';
 import '../../ai_parser/data/offline_queue_runner.dart';
 import '../domain/privacy_gate.dart';
+
+class NotificationDiagnosticEntry {
+  final int timestampMs;
+  final String packageName;
+  final String status;
+  final String preview;
+
+  const NotificationDiagnosticEntry({
+    required this.timestampMs,
+    required this.packageName,
+    required this.status,
+    required this.preview,
+  });
+
+  factory NotificationDiagnosticEntry.fromMap(Map<dynamic, dynamic> map) {
+    return NotificationDiagnosticEntry(
+      timestampMs: (map['timestamp'] as num?)?.toInt() ?? 0,
+      packageName: map['packageName']?.toString() ?? '',
+      status: map['status']?.toString() ?? '',
+      preview: map['preview']?.toString() ?? '',
+    );
+  }
+}
 
 /// Platform bridge connecting Android's native `SakitaNotificationListenerService`
 /// (`MethodChannel` + `EventChannel`) with Flutter's [OfflineQueueRunner].
@@ -15,6 +39,7 @@ class NotificationBridgeService {
   final OfflineQueueRunner offlineQueueRunner;
 
   StreamSubscription<dynamic>? _eventSubscription;
+  final List<NotificationDiagnosticEntry> _dartPipelineLogs = [];
 
   NotificationBridgeService({
     required this.offlineQueueRunner,
@@ -29,6 +54,28 @@ class NotificationBridgeService {
 
   bool get isListening => _eventSubscription != null;
 
+  List<NotificationDiagnosticEntry> get dartPipelineLogs =>
+      List.unmodifiable(_dartPipelineLogs);
+
+  void _recordDartLog({
+    required String packageName,
+    required String status,
+    String preview = '',
+  }) {
+    _dartPipelineLogs.insert(
+      0,
+      NotificationDiagnosticEntry(
+        timestampMs: DateTime.now().millisecondsSinceEpoch,
+        packageName: packageName,
+        status: status,
+        preview: preview.length > 90 ? preview.substring(0, 90) : preview,
+      ),
+    );
+    if (_dartPipelineLogs.length > 20) {
+      _dartPipelineLogs.removeRange(20, _dartPipelineLogs.length);
+    }
+  }
+
   /// Checks whether the user has granted Android Notification Listener access.
   Future<bool> isNotificationAccessGranted() async {
     try {
@@ -40,6 +87,78 @@ class NotificationBridgeService {
       return false;
     } on PlatformException {
       return false;
+    }
+  }
+
+  /// Checks whether Android OS has actively bound `SakitaNotificationListenerService`.
+  Future<bool> isListenerConnected() async {
+    try {
+      final result = await _methodChannel.invokeMethod<bool>(
+        'isListenerConnected',
+      );
+      return result ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// Asks Android (API 24+) to rebind the `NotificationListenerService`.
+  Future<bool> requestNotificationRebind() async {
+    try {
+      final result = await _methodChannel.invokeMethod<bool>(
+        'requestNotificationRebind',
+      );
+      return result ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// Flushes any notifications buffered natively while the app was closed.
+  Future<int> flushPendingNotifications() async {
+    try {
+      final result = await _methodChannel.invokeMethod<int>(
+        'flushPendingNotifications',
+      );
+      return result ?? 0;
+    } on MissingPluginException {
+      return 0;
+    } on PlatformException {
+      return 0;
+    }
+  }
+
+  /// Fetches recent native diagnostic logs (newest first).
+  Future<List<NotificationDiagnosticEntry>> getNotificationDiagnostics() async {
+    try {
+      final raw = await _methodChannel.invokeListMethod<dynamic>(
+        'getNotificationDiagnostics',
+      );
+      if (raw == null) return const [];
+      return raw
+          .whereType<Map<dynamic, dynamic>>()
+          .map(NotificationDiagnosticEntry.fromMap)
+          .toList();
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException {
+      return const [];
+    }
+  }
+
+  /// Clears both native and Dart-side diagnostic logs.
+  Future<void> clearNotificationDiagnostics() async {
+    _dartPipelineLogs.clear();
+    try {
+      await _methodChannel.invokeMethod<void>('clearNotificationDiagnostics');
+    } on MissingPluginException {
+      // Ignored on non-Android platforms.
+    } on PlatformException {
+      // Ignored.
     }
   }
 
@@ -131,12 +250,15 @@ class NotificationBridgeService {
   Future<void> _handleIncomingEvent(dynamic event) async {
     if (event is! Map) return;
 
-    final packageName = event['packageName']?.toString().trim();
+    final packageName = event['packageName']?.toString().trim() ?? '';
     final rawText = _extractCombinedText(event);
     if (rawText.isEmpty) return;
 
     // Defense-in-depth Dart-side Privacy Gate check
-    if (PrivacyGate.shouldBlock(rawText)) return;
+    if (PrivacyGate.shouldBlock(rawText)) {
+      _recordDartLog(packageName: packageName, status: 'DART_BLOCKED_PRIVACY');
+      return;
+    }
 
     String? transactionDateIso;
     final rawTimestamp = event['timestamp'];
@@ -148,14 +270,44 @@ class NotificationBridgeService {
     }
 
     try {
-      await offlineQueueRunner.ingestRawInput(
+      final txId = await offlineQueueRunner.ingestRawInput(
         rawText: rawText,
         source: 'notification',
-        packageName: packageName,
+        packageName: packageName.isEmpty ? null : packageName,
         transactionDateIso: transactionDateIso,
+      );
+      if (txId != null) {
+        _recordDartLog(
+          packageName: packageName,
+          status: 'AI_SAVED (#$txId)',
+          preview: rawText,
+        );
+      } else {
+        _recordDartLog(
+          packageName: packageName,
+          status: 'AI_NON_FINANCIAL_OR_QUEUED',
+          preview: rawText,
+        );
+      }
+    } on AiParsingException catch (e) {
+      debugPrint('NotificationBridgeService AI error, queueing offline: $e');
+      _recordDartLog(
+        packageName: packageName,
+        status: 'AI_ERROR_QUEUED',
+        preview: e.message,
+      );
+      await offlineQueueRunner.enqueueForLater(
+        rawText: rawText,
+        source: 'notification',
+        packageName: packageName.isEmpty ? null : packageName,
       );
     } catch (e) {
       debugPrint('NotificationBridgeService ingest error: $e');
+      _recordDartLog(
+        packageName: packageName,
+        status: 'INGEST_ERROR',
+        preview: e.toString(),
+      );
     }
   }
 

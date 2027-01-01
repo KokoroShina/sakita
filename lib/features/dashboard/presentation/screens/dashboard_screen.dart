@@ -1,22 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
+import 'package:solar_iconkit/solar_iconkit.dart';
 
-import '../../../../core/models/category_model.dart';
-import '../../../../core/models/transaction_item.dart';
 import '../../../../core/models/wallet.dart';
 import '../../../../core/providers/core_providers.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/widgets/sakita_section_header.dart';
+import '../../../../core/widgets/wallet_brand_badge.dart';
 import '../../../ai_parser/presentation/providers/ai_parser_providers.dart';
-import '../../../ai_parser/presentation/widgets/natural_text_input_sheet.dart';
-import '../../../analytics/presentation/widgets/mom_comparison_card.dart';
-import '../../../analytics/presentation/widgets/safe_to_spend_card.dart';
+import '../../../analytics/presentation/analytics_formatters.dart';
+import '../../../analytics/presentation/providers/analytics_providers.dart';
 import '../../../transactions/presentation/providers/transaction_providers.dart';
 import '../../../transactions/presentation/screens/review_inbox_screen.dart';
-import '../../../transactions/presentation/widgets/manual_transaction_sheet.dart';
 import '../../../wallets/presentation/providers/wallet_providers.dart';
 import '../../../wallets/presentation/widgets/wallet_form_sheet.dart';
+import '../../../wallets/presentation/widgets/wallet_mutasi_sheet.dart';
+import '../widgets/offline_queue_inspector_sheet.dart';
+import '../widgets/paginated_recent_transactions_card.dart';
+import '../widgets/unified_balance_hero_card.dart';
 
 class DashboardScreen extends ConsumerWidget {
   final VoidCallback? onOpenTransactionsTab;
@@ -30,14 +32,58 @@ class DashboardScreen extends ConsumerWidget {
     this.onOpenSettingsTab,
   });
 
+  void _openReviewInbox(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const ReviewInboxScreen()),
+    );
+  }
+
+  void _handleStatusPillTap(
+    BuildContext context, {
+    required int reviewCount,
+    required int pendingQueueCount,
+  }) {
+    if (reviewCount > 0 && pendingQueueCount > 0) {
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        showDragHandle: true,
+        backgroundColor: AppTheme.cardSurface,
+        builder: (sheetContext) => _DashboardStatusChoiceSheet(
+          reviewCount: reviewCount,
+          pendingQueueCount: pendingQueueCount,
+          onOpenReview: () {
+            Navigator.of(sheetContext).pop();
+            if (context.mounted) _openReviewInbox(context);
+          },
+          onOpenQueue: () {
+            Navigator.of(sheetContext).pop();
+            if (context.mounted) showOfflineQueueInspectorSheet(context);
+          },
+        ),
+      );
+      return;
+    }
+    if (reviewCount > 0) {
+      _openReviewInbox(context);
+      return;
+    }
+    if (pendingQueueCount > 0) {
+      showOfflineQueueInspectorSheet(context);
+      return;
+    }
+    _openReviewInbox(context);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final totalBalanceAsync = ref.watch(totalBalanceProvider);
+    final now = ref.watch(analyticsClockProvider)();
+    final monthLabel = '${AnalyticsFormatters.monthName(now.month)} ${now.year}';
     final walletsAsync = ref.watch(walletsListProvider);
+    final isBalanceVisible = ref.watch(balanceVisibilityProvider);
     final needsReviewAsync = ref.watch(needsReviewTransactionsProvider);
     final offlineQueueAsync = ref.watch(pendingOfflineQueueProvider);
-    final recentTxAsync = ref.watch(recentTransactionsProvider);
-    final categoriesAsync = ref.watch(categoriesProvider);
 
     final reviewCount = needsReviewAsync.asData?.value.length ?? 0;
     final pendingQueueCount =
@@ -48,152 +94,76 @@ class DashboardScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        titleSpacing: 16,
+        title: Row(
           children: [
-            Text('Sakita'),
-            Text(
-              'Keuangan Otomatis Offline-First',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: AppTheme.inkSecondary,
+            const Text('Sakita'),
+            const SizedBox(width: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppTheme.cardSurface,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: AppTheme.coolBorder),
+              ),
+              child: Text(
+                monthLabel,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.inkSecondary,
+                  letterSpacing: 0,
+                ),
               ),
             ),
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: 'Kotak Masuk Perlu Cek',
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const ReviewInboxScreen(),
-                ),
-              );
-            },
-            icon: Badge(
-              isLabelVisible: reviewCount > 0,
-              label: Text('$reviewCount'),
-              child: const Icon(Icons.fact_check_outlined),
+          _AppBarStatusPill(
+            reviewCount: reviewCount,
+            pendingQueueCount: pendingQueueCount,
+            onTap: () => _handleStatusPillTap(
+              context,
+              reviewCount: reviewCount,
+              pendingQueueCount: pendingQueueCount,
             ),
           ),
-          if (onOpenSettingsTab != null)
-            IconButton(
-              tooltip: 'Pengaturan',
-              onPressed: onOpenSettingsTab,
-              icon: const Icon(Icons.settings_outlined),
-            ),
+          const SizedBox(width: 14),
         ],
       ),
       body: RefreshIndicator(
+        color: AppTheme.primaryTeal,
         onRefresh: () async {
           ref.read(dbRevisionProvider.notifier).bump();
         },
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 92),
           children: [
-            // Alert Banner: Needs Review ("Perlu Cek")
-            if (reviewCount > 0) ...[
-              _StatusBanner(
-                icon: Icons.rate_review_rounded,
-                color: AppTheme.warningAmber,
-                title: '$reviewCount transaksi perlu dicek',
-                subtitle: 'Konfirmasi merchant atau kategori 1-ketuk',
-                actionLabel: 'Cek',
-                onAction: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const ReviewInboxScreen(),
-                    ),
-                  );
-                },
-              ),
-              const SizedBox(height: 12),
-            ],
+            // 1. Unified Nusantara Teal Balance & Safe-to-Spend Hero Card
+            const UnifiedBalanceHeroCard(),
+            const SizedBox(height: 20),
 
-            // Alert Banner: Offline Queue pending items
-            if (pendingQueueCount > 0) ...[
-              _StatusBanner(
-                icon: Icons.cloud_sync_rounded,
-                color: AppTheme.primaryEmerald,
-                title: '$pendingQueueCount antrean teks offline',
-                subtitle: 'Otomatis diproses saat internet kembali aktif',
-                actionLabel: 'Proses',
-                onAction: () async {
-                  final processed = await ref
-                      .read(offlineQueueRunnerProvider)
-                      .processPendingQueue();
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          processed > 0
-                              ? '$processed antrean berhasil diproses!'
-                              : 'Belum ada antrean yang dapat diproses sekarang.',
-                        ),
-                      ),
-                    );
-                  }
-                },
-              ),
-              const SizedBox(height: 12),
-            ],
-
-            // Priority #1 (53.8%): Jatah Aman Jajan Hari Ini (Safe-to-Spend)
-            const SafeToSpendCard(),
+            // 2. Dompet Horizontal Peeking Strip
+            SakitaSectionHeader(
+              title: 'Dompet',
+              actionLabel: onOpenWalletsTab != null ? 'Kelola' : null,
+              onActionTap: onOpenWalletsTab,
+            ),
             const SizedBox(height: 12),
-
-            // Quick Actions: Natural Text AI (1-Tap) & Manual Transaction
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: () => showNaturalTextInputSheet(context),
-                    icon: const Icon(Icons.auto_awesome_rounded, size: 18),
-                    label: const Text('Ketik Santai AI'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => showManualTransactionSheet(context),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 14,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                    icon: const Icon(Icons.edit_note_rounded, size: 20),
-                    label: const Text('Input Manual'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-
-            // Priority #3 (38.5%): Total Combined Balance & Quick Wallets Strip
-            _TotalBalanceSection(
-              totalBalanceAsync: totalBalanceAsync,
+            _WalletsHorizontalStrip(
               walletsAsync: walletsAsync,
-              onOpenWalletsTab: onOpenWalletsTab,
+              isBalanceVisible: isBalanceVisible,
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 20),
 
-            // Priority #2 (46.2%): Month-over-Month Apple-to-Apple Comparison
-            const MomComparisonCard(),
-            const SizedBox(height: 16),
-
-            // Recent Transactions
-            _RecentTransactionsSection(
-              recentTxAsync: recentTxAsync,
-              wallets: walletsAsync.asData?.value ?? const [],
-              categories: categoriesAsync.asData?.value ?? const [],
-              onSeeAll: onOpenTransactionsTab,
+            // 3. Paginated Recent Transactions Card (4/page)
+            SakitaSectionHeader(
+              title: 'Transaksi Terbaru',
+              actionLabel: onOpenTransactionsTab != null ? 'Lihat semua' : null,
+              onActionTap: onOpenTransactionsTab,
             ),
+            const SizedBox(height: 12),
+            const PaginatedRecentTransactionsCard(),
           ],
         ),
       ),
@@ -201,304 +171,460 @@ class DashboardScreen extends ConsumerWidget {
   }
 }
 
-class _StatusBanner extends StatelessWidget {
-  final IconData icon;
-  final Color color;
-  final String title;
-  final String subtitle;
-  final String actionLabel;
-  final VoidCallback onAction;
+class _AppBarStatusPill extends StatelessWidget {
+  final int reviewCount;
+  final int pendingQueueCount;
+  final VoidCallback onTap;
 
-  const _StatusBanner({
-    required this.icon,
-    required this.color,
-    required this.title,
-    required this.subtitle,
-    required this.actionLabel,
-    required this.onAction,
+  const _AppBarStatusPill({
+    required this.reviewCount,
+    required this.pendingQueueCount,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: color, size: 22),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13.5,
-                    color: AppTheme.inkPrimary,
-                  ),
-                ),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppTheme.inkSecondary,
-                  ),
-                ),
-              ],
+    final hasReview = reviewCount > 0;
+    final hasQueue = pendingQueueCount > 0;
+
+    if (!hasReview && !hasQueue) {
+      return Tooltip(
+        message: 'Kotak Masuk Perlu Cek',
+        child: Material(
+          color: AppTheme.cardSurface,
+          shape: const CircleBorder(
+            side: BorderSide(color: AppTheme.coolBorder),
+          ),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onTap,
+            child: const Padding(
+              padding: EdgeInsets.all(9),
+              child: SolarIcon(
+                SolarIcons.inbox,
+                style: SolarIconStyle.linear,
+                size: 19,
+                color: AppTheme.inkPrimary,
+              ),
             ),
           ),
-          TextButton(onPressed: onAction, child: Text(actionLabel)),
+        ),
+      );
+    }
+
+    final bgColor = hasReview ? AppTheme.warningTint : AppTheme.tealTint;
+    final fgColor = hasReview ? AppTheme.warningAmber : AppTheme.primaryTeal;
+    final iconName = hasReview ? SolarIcons.bellRing : SolarIcons.clockCircle;
+    final label = (hasReview && hasQueue)
+        ? '$reviewCount cek · $pendingQueueCount antre'
+        : hasReview
+        ? '$reviewCount perlu cek'
+        : '$pendingQueueCount antrean';
+
+    return Material(
+      color: bgColor,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        key: const Key('dashboard_status_pill'),
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: fgColor.withValues(alpha: 0.28)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SolarIcon(
+                iconName,
+                style: SolarIconStyle.boldDuotone,
+                size: 15,
+                color: fgColor,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: fgColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DashboardStatusChoiceSheet extends StatelessWidget {
+  final int reviewCount;
+  final int pendingQueueCount;
+  final VoidCallback onOpenReview;
+  final VoidCallback onOpenQueue;
+
+  const _DashboardStatusChoiceSheet({
+    required this.reviewCount,
+    required this.pendingQueueCount,
+    required this.onOpenReview,
+    required this.onOpenQueue,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Perlu Perhatian',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.inkPrimary,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const SizedBox(height: 14),
+          _StatusChoiceCard(
+            iconName: SolarIcons.inbox,
+            accentColor: AppTheme.warningAmber,
+            tintColor: AppTheme.warningTint,
+            title: '$reviewCount transaksi perlu dicek',
+            subtitle: 'Konfirmasi merchant atau kategori 1-ketuk di Kotak Masuk',
+            onTap: onOpenReview,
+          ),
+          const SizedBox(height: 10),
+          _StatusChoiceCard(
+            iconName: SolarIcons.clockCircle,
+            accentColor: AppTheme.primaryTeal,
+            tintColor: AppTheme.tealTint,
+            title: '$pendingQueueCount antrean teks offline',
+            subtitle: 'Lihat, coba ulang, atau hapus antrean yang tertunda',
+            onTap: onOpenQueue,
+          ),
         ],
       ),
     );
   }
 }
 
-class _TotalBalanceSection extends StatelessWidget {
-  final AsyncValue<int> totalBalanceAsync;
-  final AsyncValue<List<Wallet>> walletsAsync;
-  final VoidCallback? onOpenWalletsTab;
+class _StatusChoiceCard extends StatelessWidget {
+  final String iconName;
+  final Color accentColor;
+  final Color tintColor;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
 
-  const _TotalBalanceSection({
-    required this.totalBalanceAsync,
-    required this.walletsAsync,
-    this.onOpenWalletsTab,
+  const _StatusChoiceCard({
+    required this.iconName,
+    required this.accentColor,
+    required this.tintColor,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final wallets = walletsAsync.asData?.value ?? const [];
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(
-                  Icons.account_balance_wallet_rounded,
-                  size: 18,
-                  color: AppTheme.primaryEmerald,
+    return Material(
+      color: AppTheme.mistCanvas,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: AppTheme.coolBorder),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: tintColor,
+                  borderRadius: BorderRadius.circular(12),
                 ),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'Total Saldo Gabungan',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.inkSecondary,
-                    ),
-                  ),
-                ),
-                if (onOpenWalletsTab != null)
-                  TextButton(
-                    onPressed: onOpenWalletsTab,
-                    child: const Text('Kelola Dompet'),
-                  ),
-              ],
-            ),
-            totalBalanceAsync.when(
-              data: (total) => Text(
-                CurrencyFormatter.formatRupiah(total),
-                style: const TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.inkPrimary,
-                  letterSpacing: -0.5,
+                alignment: Alignment.center,
+                child: SolarIcon(
+                  iconName,
+                  style: SolarIconStyle.boldDuotone,
+                  size: 20,
+                  color: accentColor,
                 ),
               ),
-              loading: () => const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8),
-                child: LinearProgressIndicator(),
-              ),
-              error: (err, _) => Text('Gagal memuat saldo: $err'),
-            ),
-            const SizedBox(height: 12),
-            if (wallets.isEmpty)
-              OutlinedButton.icon(
-                onPressed: () => showWalletFormSheet(context),
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Tambah Dompet & Saldo Awal'),
-              )
-            else
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: wallets.map((w) {
-                  return Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppTheme.slateBackground,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                    ),
-                    child: Text(
-                      '${w.name}: ${CurrencyFormatter.formatRupiah(w.balance)}',
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
                       style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
                         color: AppTheme.inkPrimary,
                       ),
                     ),
-                  );
-                }).toList(),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.inkSecondary,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-          ],
+              const Icon(
+                Icons.chevron_right_rounded,
+                size: 20,
+                color: AppTheme.inkSecondary,
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _RecentTransactionsSection extends StatelessWidget {
-  final AsyncValue<List<TransactionItem>> recentTxAsync;
-  final List<Wallet> wallets;
-  final List<CategoryModel> categories;
-  final VoidCallback? onSeeAll;
+class _WalletsHorizontalStrip extends StatelessWidget {
+  final AsyncValue<List<Wallet>> walletsAsync;
+  final bool isBalanceVisible;
 
-  const _RecentTransactionsSection({
-    required this.recentTxAsync,
-    required this.wallets,
-    required this.categories,
-    this.onSeeAll,
+  const _WalletsHorizontalStrip({
+    required this.walletsAsync,
+    required this.isBalanceVisible,
   });
 
   @override
   Widget build(BuildContext context) {
-    final walletMap = {for (final w in wallets) w.id: w};
-    final categoryMap = {for (final c in categories) c.id: c};
+    final wallets = walletsAsync.asData?.value ?? const <Wallet>[];
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    if (walletsAsync.isLoading && wallets.isEmpty) {
+      return const SizedBox(
+        height: 92,
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (wallets.isEmpty) {
+      return Container(
+        decoration: AppTheme.cardDecoration(radius: 16),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () => showWalletFormSheet(context),
+            child: Padding(
+              padding: const EdgeInsets.all(15),
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: AppTheme.tealTint,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    alignment: Alignment.center,
+                    child: const SolarIcon(
+                      SolarIcons.addCircle,
+                      style: SolarIconStyle.boldDuotone,
+                      size: 20,
+                      color: AppTheme.primaryTeal,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Tambah dompet pertama',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.inkPrimary,
+                          ),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'BCA, GoPay, DANA, OVO, SeaBank, atau Tunai',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.inkSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppTheme.primaryTeal,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: 100,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        itemCount: wallets.length + 1,
+        separatorBuilder: (_, _) => const SizedBox(width: 10),
+        itemBuilder: (context, index) {
+          if (index == wallets.length) {
+            return Container(
+              width: 78,
+              decoration: BoxDecoration(
+                color: AppTheme.mutedSurface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppTheme.coolBorder),
+              ),
+              child: Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(16),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => showWalletFormSheet(context),
+                  child: const Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SolarIcon(
+                        SolarIcons.addCircle,
+                        style: SolarIconStyle.boldDuotone,
+                        size: 22,
+                        color: AppTheme.primaryTeal,
+                      ),
+                      SizedBox(height: 5),
+                      Text(
+                        'Tambah',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.primaryTeal,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
+          final wallet = wallets[index];
+          return _DashboardWalletCard(
+            wallet: wallet,
+            isBalanceVisible: isBalanceVisible,
+            onTap: () => showWalletMutasiSheet(context, wallet),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _DashboardWalletCard extends StatelessWidget {
+  final Wallet wallet;
+  final bool isBalanceVisible;
+  final VoidCallback onTap;
+
+  const _DashboardWalletCard({
+    required this.wallet,
+    required this.isBalanceVisible,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final friendlyApp = WalletBrandHelper.friendlyLinkedAppName(
+      wallet.packageNameHint,
+    );
+    return Container(
+      width: 158,
+      decoration: AppTheme.cardDecoration(radius: 16),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Expanded(
+                Row(
+                  children: [
+                    WalletBrandBadge.fromWallet(wallet, size: 32),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            wallet.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.inkPrimary,
+                              letterSpacing: -0.1,
+                            ),
+                          ),
+                          if (friendlyApp != null)
+                            Text(
+                              friendlyApp,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                color: AppTheme.inkTertiary,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
                   child: Text(
-                    'Transaksi Terakhir',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.inkPrimary,
+                    isBalanceVisible
+                        ? CurrencyFormatter.formatRupiah(wallet.balance)
+                        : BalanceVisibilityNotifier.maskedBalanceText,
+                    style: AppTheme.numericStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      color: wallet.balance < 0 && isBalanceVisible
+                          ? AppTheme.expenseRed
+                          : AppTheme.inkPrimary,
                     ),
                   ),
                 ),
-                if (onSeeAll != null)
-                  TextButton(
-                    onPressed: onSeeAll,
-                    child: const Text('Lihat Semua'),
-                  ),
               ],
             ),
-            recentTxAsync.when(
-              data: (items) {
-                if (items.isEmpty) {
-                  return const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 16),
-                    child: Text(
-                      'Belum ada transaksi. Gunakan "Ketik Santai AI" untuk transaksi tunai atau aktifkan pembaca notifikasi di Pengaturan.',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: AppTheme.inkSecondary,
-                      ),
-                    ),
-                  );
-                }
-                return Column(
-                  children: items.take(5).map((tx) {
-                    final category = categoryMap[tx.categoryId];
-                    final wallet = walletMap[tx.walletId];
-                    final isExpense = tx.type == 'expense';
-                    final isIncome = tx.type == 'income';
-                    final amountColor = isExpense
-                        ? AppTheme.expenseRed
-                        : isIncome
-                        ? AppTheme.incomeGreen
-                        : AppTheme.inkPrimary;
-                    final prefix = isExpense
-                        ? '-'
-                        : isIncome
-                        ? '+'
-                        : '';
-                    final parsedDate = DateTime.tryParse(
-                      tx.transactionDate,
-                    )?.toLocal();
-                    final dateStr = parsedDate != null
-                        ? DateFormat('dd MMM, HH:mm').format(parsedDate)
-                        : tx.transactionDate;
-
-                    return ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      onTap: () =>
-                          showManualTransactionSheet(context, existing: tx),
-                      leading: CircleAvatar(
-                        backgroundColor: IconMapper.colorFromHex(
-                          category?.colorHex,
-                        ).withValues(alpha: 0.14),
-                        child: Icon(
-                          tx.type == 'transfer'
-                              ? Icons.swap_horiz_rounded
-                              : IconMapper.fromName(category?.icon),
-                          color: IconMapper.colorFromHex(category?.colorHex),
-                          size: 20,
-                        ),
-                      ),
-                      title: Text(
-                        tx.merchantName?.isNotEmpty == true
-                            ? tx.merchantName!
-                            : (category?.name ?? 'Transaksi'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 14,
-                        ),
-                      ),
-                      subtitle: Text(
-                        '${wallet?.name ?? 'Dompet'} • $dateStr${tx.needsReview ? ' • Perlu Cek' : ''}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: tx.needsReview
-                              ? AppTheme.warningAmber
-                              : AppTheme.inkSecondary,
-                        ),
-                      ),
-                      trailing: Text(
-                        '$prefix${CurrencyFormatter.formatRupiah(tx.amount)}',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13.5,
-                          color: amountColor,
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                );
-              },
-              loading: () => const Padding(
-                padding: EdgeInsets.symmetric(vertical: 16),
-                child: Center(child: CircularProgressIndicator()),
-              ),
-              error: (err, _) => Text('Gagal memuat transaksi: $err'),
-            ),
-          ],
+          ),
         ),
       ),
     );

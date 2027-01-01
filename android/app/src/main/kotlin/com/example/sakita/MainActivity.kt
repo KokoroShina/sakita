@@ -29,6 +29,39 @@ class MainActivity : FlutterActivity() {
                         result.success(isNotificationServiceEnabled())
                     }
 
+                    "isListenerConnected" -> {
+                        result.success(SakitaNotificationListenerService.isConnected)
+                    }
+
+                    "requestNotificationRebind" -> {
+                        val ok = SakitaNotificationListenerService.requestServiceRebind(
+                            applicationContext,
+                        )
+                        result.success(ok)
+                    }
+
+                    "getNotificationDiagnostics" -> {
+                        result.success(
+                            SakitaNotificationListenerService.getDiagnosticLogs(
+                                applicationContext,
+                            ),
+                        )
+                    }
+
+                    "clearNotificationDiagnostics" -> {
+                        SakitaNotificationListenerService.clearDiagnosticLogs(
+                            applicationContext,
+                        )
+                        result.success(true)
+                    }
+
+                    "flushPendingNotifications" -> {
+                        val flushed = SakitaNotificationListenerService.flushPendingEvents(
+                            applicationContext,
+                        )
+                        result.success(flushed)
+                    }
+
                     "openNotificationAccessSettings" -> {
                         openNotificationListenerSettings()
                         result.success(true)
@@ -76,18 +109,26 @@ class MainActivity : FlutterActivity() {
             .setStreamHandler(
                 object : EventChannel.StreamHandler {
                     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
-                        SakitaNotificationListenerService.setEventSink(events)
+                        SakitaNotificationListenerService.setEventSink(applicationContext, events)
                     }
 
                     override fun onCancel(arguments: Any?) {
-                        SakitaNotificationListenerService.setEventSink(null)
+                        SakitaNotificationListenerService.setEventSink(applicationContext, null)
                     }
                 },
             )
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (isNotificationServiceEnabled() && !SakitaNotificationListenerService.isConnected) {
+            SakitaNotificationListenerService.requestServiceRebind(applicationContext)
+        }
+        SakitaNotificationListenerService.flushPendingEvents(applicationContext)
+    }
+
     override fun onDestroy() {
-        SakitaNotificationListenerService.setEventSink(null)
+        SakitaNotificationListenerService.setEventSink(applicationContext, null)
         super.onDestroy()
     }
 

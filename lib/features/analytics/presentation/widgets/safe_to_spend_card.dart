@@ -1,85 +1,158 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:solar_iconkit/solar_iconkit.dart';
 
+import '../../../../core/providers/core_providers.dart';
+import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/widgets/hero_doodle_painter.dart';
 import '../../domain/finance_metrics_calculator.dart';
+import '../analytics_formatters.dart';
 import '../providers/analytics_providers.dart';
 import 'monthly_budget_dialog.dart';
 
-/// Kartu utama "Jatah Aman Jajan Hari Ini" (Safe-to-Spend).
+/// Kartu Hero utama "Jatah Aman Hari Ini" (Safe-to-Spend)
+/// bergaya Nusantara Teal dengan pola sudut [HeroDoodlePainter].
 class SafeToSpendCard extends ConsumerWidget {
   const SafeToSpendCard({super.key, this.onConfigureBudget});
 
-  /// Callback opsional untuk mengatur anggaran. Bila `null`, kartu membuka
-  /// dialog cepat Target Anggaran & Pengeluaran Tetap secara mandiri.
   final VoidCallback? onConfigureBudget;
 
-  static const Color _safeColor = Color(0xFF10B981);
-  static const Color _warningColor = Color(0xFFF59E0B);
-  static const Color _dangerColor = Color(0xFFEF4444);
+  static const Color _safeProgress = Color(0xFF6EE7B7);
+  static const Color _warningProgress = Color(0xFFFBBF24);
+  static const Color _dangerProgress = Color(0xFFF87171);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final asyncResult = ref.watch(safeToSpendProvider);
+    final isCurrentMonth = ref.watch(isViewingCurrentAnalyticsMonthProvider);
+    final effectiveDate = ref.watch(effectiveAnalyticsDateProvider);
+    final isBalanceVisible = ref.watch(balanceVisibilityProvider);
+
     final VoidCallback configure =
         onConfigureBudget ??
         () {
-          showMonthlyBudgetDialog(context, ref);
+          showMonthlyBudgetDialog(
+            context,
+            ref,
+            referenceDate: effectiveDate,
+          );
         };
 
-    return Card(
+    return Container(
+      decoration: AppTheme.heroDecoration(radius: 22),
       clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: asyncResult.when(
-          data: (result) => _buildContent(context, result, configure),
-          loading: () => const SizedBox(
-            height: 160,
-            child: Center(child: CircularProgressIndicator()),
+      child: Stack(
+        children: [
+          const Positioned.fill(
+            child: IgnorePointer(
+              child: CustomPaint(painter: HeroDoodlePainter()),
+            ),
           ),
-          error: (error, _) => _ErrorBody(
-            message: 'Gagal menghitung jatah aman: $error',
-            onRetry: () => ref.invalidate(safeToSpendProvider),
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: asyncResult.when(
+              data: (result) => _buildContent(
+                context,
+                result,
+                configure,
+                isCurrentMonth: isCurrentMonth,
+                effectiveDate: effectiveDate,
+                isBalanceVisible: isBalanceVisible,
+              ),
+              loading: () => const SizedBox(
+                height: 168,
+                child: Center(
+                  child: CircularProgressIndicator(
+                    color: Colors.white,
+                    strokeWidth: 2.5,
+                  ),
+                ),
+              ),
+              error: (error, _) => _ErrorBody(
+                message: 'Gagal menghitung jatah aman: $error',
+                onRetry: () => ref.invalidate(safeToSpendProvider),
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
+  }
+
+  String _fmtRp(int amount, bool isVisible) {
+    if (!isVisible) return BalanceVisibilityNotifier.maskedBalanceText;
+    return CurrencyFormatter.formatRupiah(amount);
   }
 
   Widget _buildContent(
     BuildContext context,
     SafeToSpendResult result,
-    VoidCallback configure,
-  ) {
-    final theme = Theme.of(context);
+    VoidCallback configure, {
+    required bool isCurrentMonth,
+    required DateTime effectiveDate,
+    required bool isBalanceVisible,
+  }) {
+    final monthName = AnalyticsFormatters.monthName(effectiveDate.month);
 
     final header = Row(
       children: [
-        Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.primary.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(
-            Icons.shield_moon_rounded,
-            color: theme.colorScheme.primary,
-            size: 20,
-          ),
+        const SolarIcon(
+          SolarIcons.walletMoney,
+          style: SolarIconStyle.boldDuotone,
+          size: 16,
+          color: Colors.white,
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: 6),
         Expanded(
           child: Text(
-            'Jatah Aman Jajan Hari Ini',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w600,
+            isCurrentMonth
+                ? 'Jatah Aman Hari Ini'
+                : 'Ringkasan Anggaran $monthName',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.88),
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.1,
             ),
+            overflow: TextOverflow.ellipsis,
           ),
         ),
-        IconButton(
-          tooltip: 'Atur target anggaran',
-          icon: const Icon(Icons.tune_rounded),
-          onPressed: configure,
+        if (result.hasBudget)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              isCurrentMonth
+                  ? 'Sisa ${result.remainingDaysInclusive} hari'
+                  : 'Arsip ${AnalyticsFormatters.shortMonthName(effectiveDate.month)}',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        const SizedBox(width: 6),
+        Material(
+          color: Colors.white.withValues(alpha: 0.15),
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: configure,
+            child: const Padding(
+              padding: EdgeInsets.all(7),
+              child: SolarIcon(
+                SolarIcons.settings,
+                style: SolarIconStyle.linear,
+                color: Colors.white,
+                size: 16,
+              ),
+            ),
+          ),
         ),
       ],
     );
@@ -89,22 +162,56 @@ class SafeToSpendCard extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           header,
-          const SizedBox(height: 8),
+          const SizedBox(height: 14),
           Text(
-            'Atur Target Anggaran & Pengeluaran Tetap bulan ini supaya Sakita '
-            'bisa menghitung jatah aman jajan harianmu.',
-            style: theme.textTheme.bodyMedium,
+            isCurrentMonth
+                ? 'Atur Target Bulanan'
+                : 'Anggaran $monthName Belum Diatur',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 21,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.5,
+            ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Text(
-            'Belanja bulan ini: '
-            '${CurrencyFormatter.formatRupiah(result.currentMonthSpent)}',
-            style: theme.textTheme.bodySmall,
+            isCurrentMonth
+                ? 'Masukkan anggaran & biaya tetap agar Sakita menghitung jatah aman jajan harianmu secara otomatis.'
+                : 'Atur target anggaran bulan $monthName kalau ingin meninjau ulang performa belanjamu di periode tersebut.',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.82),
+              fontSize: 13,
+              height: 1.4,
+            ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
+          Text(
+            '${isCurrentMonth ? 'Terpakai bulan ini' : 'Total belanja $monthName'}: '
+            '${_fmtRp(result.currentMonthSpent, isBalanceVisible)}',
+            style: AppTheme.numericStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: AppTheme.tealTint,
+            ),
+          ),
+          const SizedBox(height: 16),
           FilledButton.icon(
             onPressed: configure,
-            icon: const Icon(Icons.flag_rounded),
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: AppTheme.primaryTeal,
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+            icon: const SolarIcon(
+              SolarIcons.addCircle,
+              style: SolarIconStyle.boldDuotone,
+              size: 18,
+              color: AppTheme.primaryTeal,
+            ),
             label: const Text('Atur Target Anggaran'),
           ),
         ],
@@ -112,181 +219,286 @@ class SafeToSpendCard extends ConsumerWidget {
     }
 
     final status = _statusFor(result);
-    final ratio = result.spentRatio;
+    final ratio = result.spentRatio.clamp(0.0, 1.0);
+    final heroAmount = isCurrentMonth
+        ? result.dailySafeToSpend
+        : result.remainingDisposableBudget;
+    final formattedHero = CurrencyFormatter.formatRupiah(heroAmount);
+    final amountWithoutPrefix = formattedHero
+        .replaceFirst('-Rp', '')
+        .replaceFirst('Rp', '');
+    final isNegative = heroAmount < 0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         header,
-        const SizedBox(height: 4),
+        const SizedBox(height: 12),
         Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Expanded(
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,
-                child: Text(
-                  CurrencyFormatter.formatRupiah(result.dailySafeToSpend),
-                  style: theme.textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: status.color,
-                  ),
-                ),
+                child: !isBalanceVisible
+                    ? Text(
+                        BalanceVisibilityNotifier.maskedBalanceText,
+                        style: AppTheme.numericStyle(
+                          fontSize: 32,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                          letterSpacing: -0.8,
+                        ),
+                      )
+                    : Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text(
+                            isNegative ? '-Rp' : 'Rp',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.72),
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            amountWithoutPrefix,
+                            style: AppTheme.numericStyle(
+                              fontSize: 34,
+                              fontWeight: FontWeight.w800,
+                              color: result.isOverBudget
+                                  ? const Color(0xFFFECACA)
+                                  : Colors.white,
+                              letterSpacing: -1.0,
+                            ),
+                          ),
+                        ],
+                      ),
               ),
             ),
-            const SizedBox(width: 8),
-            _StatusChip(label: status.label, color: status.color),
+            const SizedBox(width: 10),
+            _StatusChip(
+              label: status.label,
+              bgColor: status.bgColor,
+              fgColor: status.fgColor,
+            ),
           ],
         ),
         const SizedBox(height: 4),
         Text(
-          result.isOverBudget
-              ? 'Anggaran fleksibel sudah terlampaui. Kurangi belanja selama '
-                    '${result.remainingDaysInclusive} hari ke depan.'
-              : 'per hari untuk ${result.remainingDaysInclusive} hari tersisa '
-                    '(termasuk hari ini) dari ${result.daysInMonth} hari.',
-          style: theme.textTheme.bodySmall,
+          _subtitleFor(
+            result,
+            isCurrentMonth: isCurrentMonth,
+            monthName: monthName,
+          ),
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.8),
+            fontSize: 12.5,
+          ),
         ),
         const SizedBox(height: 16),
         ClipRRect(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(999),
           child: LinearProgressIndicator(
             value: ratio,
-            minHeight: 10,
-            backgroundColor: theme.colorScheme.surfaceContainerHighest,
+            minHeight: 7,
+            backgroundColor: Colors.white.withValues(alpha: 0.20),
             valueColor: AlwaysStoppedAnimation<Color>(_progressColor(ratio)),
           ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
         Row(
           children: [
             Expanded(
               child: Text(
-                '${(ratio * 100).toStringAsFixed(0)}% anggaran fleksibel terpakai',
-                style: theme.textTheme.labelSmall,
+                '${(result.spentRatio * 100).toStringAsFixed(0)}% anggaran fleksibel terpakai',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.8),
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
             Text(
-              'Sisa ${result.remainingDaysInclusive} hari',
-              style: theme.textTheme.labelSmall,
+              result.isOverBudget
+                  ? 'Defisit ${_fmtRp(result.remainingDisposableBudget.abs(), isBalanceVisible)}'
+                  : 'Sisa ${_fmtRp(result.remainingDisposableBudget, isBalanceVisible)}',
+              style: AppTheme.numericStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: result.isOverBudget
+                    ? const Color(0xFFFECACA)
+                    : AppTheme.tealTint,
+              ),
             ),
           ],
         ),
-        const SizedBox(height: 12),
-        _MetricRow(
-          label: 'Target Anggaran',
-          value: CurrencyFormatter.formatRupiah(result.totalLimit),
-        ),
-        _MetricRow(
-          label: 'Pengeluaran Tetap',
-          value: CurrencyFormatter.formatRupiah(result.fixedExpenses),
-        ),
-        _MetricRow(
-          label: 'Sudah Dibelanjakan',
-          value: CurrencyFormatter.formatRupiah(result.currentMonthSpent),
-        ),
-        const Divider(height: 16),
-        _MetricRow(
-          label: result.isOverBudget ? 'Defisit Anggaran' : 'Sisa Anggaran',
-          value: CurrencyFormatter.formatRupiah(
-            result.remainingDisposableBudget,
+        const SizedBox(height: 16),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(14),
           ),
-          valueColor: result.isOverBudget ? _dangerColor : _safeColor,
-          bold: true,
+          child: Row(
+            children: [
+              Expanded(
+                child: _HeroMiniMetric(
+                  label: 'Target',
+                  value: _fmtRp(result.totalLimit, isBalanceVisible),
+                ),
+              ),
+              Container(
+                width: 1,
+                height: 26,
+                color: Colors.white.withValues(alpha: 0.20),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 12),
+                  child: _HeroMiniMetric(
+                    label: 'Tetap',
+                    value: _fmtRp(result.fixedExpenses, isBalanceVisible),
+                  ),
+                ),
+              ),
+              Container(
+                width: 1,
+                height: 26,
+                color: Colors.white.withValues(alpha: 0.20),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 12),
+                  child: _HeroMiniMetric(
+                    label: 'Terpakai',
+                    value: _fmtRp(result.currentMonthSpent, isBalanceVisible),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
   }
 
-  static ({String label, Color color}) _statusFor(SafeToSpendResult result) {
+  static String _subtitleFor(
+    SafeToSpendResult result, {
+    required bool isCurrentMonth,
+    required String monthName,
+  }) {
+    if (!isCurrentMonth) {
+      if (result.isOverBudget) {
+        return 'Anggaran fleksibel $monthName terlampaui (tinjauan bulan lampau)';
+      }
+      return 'Sisa akhir anggaran fleksibel $monthName (${result.daysInMonth} hari)';
+    }
     if (result.isOverBudget) {
-      return (label: 'Defisit', color: _dangerColor);
+      return 'Anggaran fleksibel terlampaui untuk ${result.remainingDaysInclusive} hari tersisa';
+    }
+    return 'per hari · ${result.remainingDaysInclusive} dari ${result.daysInMonth} hari tersisa';
+  }
+
+  static ({String label, Color bgColor, Color fgColor}) _statusFor(
+    SafeToSpendResult result,
+  ) {
+    if (result.isOverBudget) {
+      return (
+        label: 'Defisit',
+        bgColor: AppTheme.expenseTint,
+        fgColor: AppTheme.expenseRed,
+      );
     }
     if (result.spentRatio >= 0.85) {
-      return (label: 'Menipis', color: _warningColor);
+      return (
+        label: 'Menipis',
+        bgColor: AppTheme.warningTint,
+        fgColor: AppTheme.warningAmber,
+      );
     }
-    return (label: 'Aman', color: _safeColor);
+    return (
+      label: 'Aman',
+      bgColor: Colors.white,
+      fgColor: AppTheme.primaryTeal,
+    );
   }
 
   static Color _progressColor(double ratio) {
-    if (ratio >= 1.0) return _dangerColor;
-    if (ratio >= 0.75) return _warningColor;
-    return _safeColor;
+    if (ratio >= 1.0) return _dangerProgress;
+    if (ratio >= 0.75) return _warningProgress;
+    return _safeProgress;
   }
 }
 
 class _StatusChip extends StatelessWidget {
-  const _StatusChip({required this.label, required this.color});
+  const _StatusChip({
+    required this.label,
+    required this.bgColor,
+    required this.fgColor,
+  });
 
   final String label;
-  final Color color;
+  final Color bgColor;
+  final Color fgColor;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(20),
+        color: bgColor,
+        borderRadius: BorderRadius.circular(999),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            label == 'Defisit'
-                ? Icons.warning_amber_rounded
-                : label == 'Menipis'
-                ? Icons.error_outline_rounded
-                : Icons.check_circle_rounded,
-            size: 14,
-            color: color,
-          ),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              color: color,
-              fontWeight: FontWeight.w600,
-              fontSize: 12,
-            ),
-          ),
-        ],
+      child: Text(
+        label,
+        style: TextStyle(
+          color: fgColor,
+          fontWeight: FontWeight.w700,
+          fontSize: 11.5,
+          letterSpacing: -0.1,
+        ),
       ),
     );
   }
 }
 
-class _MetricRow extends StatelessWidget {
-  const _MetricRow({
-    required this.label,
-    required this.value,
-    this.valueColor,
-    this.bold = false,
-  });
+class _HeroMiniMetric extends StatelessWidget {
+  const _HeroMiniMetric({required this.label, required this.value});
 
   final String label;
   final String value;
-  final Color? valueColor;
-  final bool bold;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        children: [
-          Expanded(child: Text(label, style: theme.textTheme.bodyMedium)),
-          Text(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.74),
+            fontSize: 10.5,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        const SizedBox(height: 2),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
             value,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: valueColor,
-              fontWeight: bold ? FontWeight.bold : FontWeight.w500,
+            style: AppTheme.numericStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -302,11 +514,21 @@ class _ErrorBody extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(message, textAlign: TextAlign.center),
+        Text(
+          message,
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.white),
+        ),
         const SizedBox(height: 8),
         TextButton.icon(
           onPressed: onRetry,
-          icon: const Icon(Icons.refresh_rounded),
+          style: TextButton.styleFrom(foregroundColor: AppTheme.tealTint),
+          icon: const SolarIcon(
+            SolarIcons.refresh,
+            style: SolarIconStyle.linear,
+            size: 16,
+            color: AppTheme.tealTint,
+          ),
           label: const Text('Coba lagi'),
         ),
       ],

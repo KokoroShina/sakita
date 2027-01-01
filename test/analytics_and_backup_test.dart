@@ -584,7 +584,7 @@ void main() {
 
   group('SettingsScreen Widget Tests', () {
     testWidgets(
-      'merender 5 bagian pengaturan, menyimpan/menghapus API Key, dan mengubah whitelist',
+      'merender 3 tab pengaturan (Umum, AI Parser, Notifikasi), menyimpan/menghapus API Key, dan mengubah whitelist',
       (tester) async {
         SharedPreferences.setMockInitialValues({});
         final secureStorage = SecureStorageService.inMemory();
@@ -604,10 +604,52 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Gemini API Key (BYOK)'), findsOneWidget);
+        final tabBar = find.byKey(const Key('settings_tab_bar'));
+        expect(tabBar, findsOneWidget);
+        expect(
+          find.descendant(of: tabBar, matching: find.text('Umum')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: tabBar, matching: find.text('AI Parser')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: tabBar, matching: find.text('Notifikasi')),
+          findsOneWidget,
+        );
+
+        // Tab default: Umum — Anggaran, Baterai OEM, Backup & Restore, Footer
         expect(find.text('Anggaran Bulanan'), findsOneWidget);
-        expect(find.text('Otomatisasi Notifikasi'), findsOneWidget);
+
+        final umumScrollable = find
+            .descendant(
+              of: find.byKey(const ValueKey<String>('settings_tab_umum')),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        await tester.scrollUntilVisible(
+          find.text('Backup & Restore Mandiri'),
+          250,
+          scrollable: umumScrollable,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Optimasi Baterai OEM'), findsOneWidget);
+        expect(find.text('Export JSON'), findsOneWidget);
+        expect(find.text('Export CSV'), findsOneWidget);
+        expect(find.text('Import Backup (JSON / CSV)'), findsOneWidget);
+
+        // Pindah ke Tab AI Parser (3 kartu: Kunci API, Model & Auto-Fallback, Uji Koneksi)
+        await tester.tap(
+          find.descendant(of: tabBar, matching: find.text('AI Parser')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Gemini API Key (BYOK)'), findsOneWidget);
+        expect(find.text('Gemini'), findsOneWidget);
+        expect(find.text('Custom Proxy'), findsOneWidget);
         expect(find.text('Belum diatur'), findsOneWidget);
+        expect(find.byType(TextField), findsOneWidget);
 
         // Simpan Gemini API Key
         await tester.enterText(find.byType(TextField), 'AIzaTestKey12345');
@@ -624,23 +666,67 @@ void main() {
         expect(await secureStorage.getGeminiApiKey(), isNull);
         expect(find.text('Belum diatur'), findsOneWidget);
 
-        // Scroll ke bawah untuk memeriksa bagian Baterai & Backup
+        // Scroll di Tab AI Parser untuk memverifikasi Model & Auto-Fallback + Uji Koneksi
+        final aiScrollable = find
+            .descendant(
+              of: find.byKey(
+                const ValueKey<String>('settings_tab_ai_parser'),
+              ),
+              matching: find.byType(Scrollable),
+            )
+            .first;
         await tester.scrollUntilVisible(
-          find.text('Backup & Restore Mandiri'),
-          300,
-          scrollable: find.byType(Scrollable).first,
+          find.text('Auto-Fallback Model'),
+          200,
+          scrollable: aiScrollable,
+        );
+        expect(find.text('Auto-Fallback Model'), findsOneWidget);
+
+        await tester.scrollUntilVisible(
+          find.text('Uji Koneksi AI'),
+          200,
+          scrollable: aiScrollable,
+        );
+        expect(find.text('Uji Koneksi AI'), findsOneWidget);
+        expect(find.text('Tes'), findsOneWidget);
+
+        // Pindah ke Tab Notifikasi
+        await tester.tap(
+          find.descendant(of: tabBar, matching: find.text('Notifikasi')),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Optimasi Baterai OEM'), findsOneWidget);
-        expect(find.text('Export JSON'), findsOneWidget);
-        expect(find.text('Export CSV'), findsOneWidget);
-        expect(find.text('Import Backup (JSON / CSV)'), findsOneWidget);
 
-        // Toggle salah satu whitelist aplikasi (DANA)
+        expect(find.text('Otomatisasi Notifikasi'), findsOneWidget);
+
+        // Buka ExpansionTile Whitelist Aplikasi lalu toggle salah satu aplikasi (DANA)
+        final notifScrollable = find
+            .descendant(
+              of: find.byKey(
+                const ValueKey<String>('settings_tab_notifikasi'),
+              ),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        final whitelistTile = find.byKey(const Key('whitelist_expansion_tile'));
+        await tester.scrollUntilVisible(
+          whitelistTile,
+          200,
+          scrollable: notifScrollable,
+        );
+        await tester.ensureVisible(whitelistTile);
+        await tester.pumpAndSettle();
+        await tester.tap(whitelistTile);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('whitelist_search_field')),
+          findsOneWidget,
+        );
+
         await tester.scrollUntilVisible(
           find.text('DANA'),
-          -300,
-          scrollable: find.byType(Scrollable).first,
+          200,
+          scrollable: notifScrollable,
         );
         await tester.ensureVisible(find.text('DANA'));
         await tester.pumpAndSettle();

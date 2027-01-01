@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sakita/core/constants/app_constants.dart';
 import 'package:sakita/core/database/database_helper.dart';
+import 'package:sakita/core/models/llm_config.dart';
 import 'package:sakita/core/models/transaction_item.dart';
 import 'package:sakita/core/models/wallet.dart';
 import 'package:sakita/core/security/secure_storage_service.dart';
@@ -589,10 +590,295 @@ void main() {
           packageName: 'id.dana',
         );
 
-        expect(res, isNull);
-        expect(await db.getOfflineQueueItems(), isEmpty);
-        expect(await db.getTransactions(), isEmpty);
-      },
-    );
+      expect(res, isNull);
+      expect(await db.getOfflineQueueItems(), isEmpty);
+      expect(await db.getTransactions(), isEmpty);
+    });
+  });
+
+  group('Indonesian Financial App Whitelist', () {
+    test('includes major Indonesian e-wallets and banks including DIGI bank bjb', () {
+      final packages = AppConstants.defaultWhitelistedPackages.toSet();
+      expect(packages, containsAll(<String>[
+        'id.dana',
+        'com.gojek.gopay',
+        'com.gojek.app',
+        'ovo.id',
+        'com.shopeepay.id',
+        'com.shopee.id',
+        'com.telkom.mwallet',
+        'gurilap.bjbmobile',
+        'com.bjbsmb',
+        'com.bankbjb.digi',
+        'id.co.bankbjb.digicash',
+        'com.alloapp.yump',
+        'com.bca',
+        'com.bca.mybca.omni.android',
+        'id.bmri.livin',
+        'id.co.bri.brimo',
+        'id.bni.wondr',
+        'id.co.bankbsi.byond',
+        'id.co.bankbkemobile.digitalbank',
+        'com.jago.digitalBanking',
+        'com.bcadigital.blu',
+      ]));
+    });
+
+    test('migrates legacy wrong package names automatically', () {
+      expect(
+        AppConstants.normalizePackageName('com.seabank.id'),
+        'id.co.bankbkemobile.digitalbank',
+      );
+      expect(
+        AppConstants.normalizePackageName('com.btpn.jago'),
+        'com.jago.digitalBanking',
+      );
+      expect(
+        AppConstants.normalizePackageName('com.bca.mybca'),
+        'com.bca.mybca.omni.android',
+      );
+      expect(
+        AppConstants.normalizePackageName('id.co.bca.digital.blu'),
+        'com.bcadigital.blu',
+      );
+      expect(AppConstants.findAppByPackage('com.bankbjb.digi')?.walletHint, 'BJB');
+      expect(AppConstants.findAppByPackage('com.seabank.id')?.walletHint, 'SeaBank');
+    });
+  });
+
+  group('Multi-Provider LLM & Auto-Fallback', () {
+    test('fetchAvailableModels filters and prioritizes Gemini flash-lite/flash models', () async {
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'models': [
+                    {
+                      'name': 'models/text-embedding-004',
+                      'supportedGenerationMethods': ['embedContent'],
+                    },
+                    {
+                      'name': 'models/gemini-2.5-pro',
+                      'supportedGenerationMethods': ['generateContent'],
+                    },
+                    {
+                      'name': 'models/gemini-2.5-flash-lite',
+                      'supportedGenerationMethods': ['generateContent'],
+                    },
+                    {
+                      'name': 'models/gemini-2.0-flash',
+                      'supportedGenerationMethods': ['generateContent'],
+                    },
+                    {
+                      'name': 'models/imagen-3.0-generate-002',
+                      'supportedGenerationMethods': ['predict'],
+                    },
+                  ],
+                },
+              ),
+            );
+          },
+        ),
+      );
+
+      final storage = SecureStorageService.inMemory({
+        AppConstants.geminiApiKeyStorageKey: 'AIzaTestKey',
+      });
+      final ai = AiParsingService(dio: dio, secureStorage: storage);
+      final models = await ai.fetchAvailableModels();
+
+      expect(models, isNot(contains('text-embedding-004')));
+      expect(models, isNot(contains('imagen-3.0-generate-002')));
+      expect(models.first, 'gemini-2.5-flash-lite');
+      expect(models.last, 'gemini-2.5-pro');
+    });
+
+    test('auto-fallback switches model automatically on HTTP 429 and updates config', () async {
+      final calledModels = <String>[];
+      LlmConfig? persistedConfig;
+
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            final path = options.uri.path;
+            if (path.contains('gemini-2.5-flash:generateContent')) {
+              calledModels.add('gemini-2.5-flash');
+              handler.reject(
+                DioException(
+                  requestOptions: options,
+                  type: DioExceptionType.badResponse,
+                  response: Response<dynamic>(
+                    requestOptions: options,
+                    statusCode: 429,
+                    data: {
+                      'error': {'message': 'Quota exceeded'},
+                    },
+                  ),
+                ),
+              );
+              return;
+            }
+            if (path.contains('gemini-2.5-flash-lite:generateContent')) {
+              calledModels.add('gemini-2.5-flash-lite');
+              handler.resolve(
+                Response<dynamic>(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: {
+                    'candidates': [
+                      {
+                        'content': {
+                          'parts': [
+                            {
+                              'text': jsonEncode({
+                                'is_financial_transaction': true,
+                                'type': 'expense',
+                                'amount': 18000,
+                                'wallet_hint': 'Tunai',
+                                'category_hint': 'Makanan & Minuman',
+                                'merchant': 'Warung Kopi',
+                                'note': 'kopi susu',
+                                'needs_review': false,
+                              }),
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                ),
+              );
+              return;
+            }
+            handler.reject(
+              DioException.connectionError(
+                requestOptions: options,
+                reason: 'Unexpected URL: ${options.uri}',
+              ),
+            );
+          },
+        ),
+      );
+
+      final initialConfig = const LlmConfig(
+        format: LlmProviderFormat.gemini,
+        baseUrl: AppConstants.geminiBaseUrl,
+        model: 'gemini-2.5-flash',
+        cachedModels: ['gemini-2.5-flash', 'gemini-2.5-flash-lite'],
+        autoFallback: true,
+      );
+
+      final storage = SecureStorageService.inMemory({
+        AppConstants.geminiApiKeyStorageKey: 'AIzaTestKey',
+      });
+      final ai = AiParsingService(
+        dio: dio,
+        secureStorage: storage,
+        configReader: () => persistedConfig ?? initialConfig,
+        onConfigUpdated: (updated) async {
+          persistedConfig = updated;
+        },
+      );
+
+      final draft = await ai.parseText('kopi susu 18rb tunai');
+      expect(draft.isFinancialTransaction, isTrue);
+      expect(draft.amount, 18000);
+      expect(calledModels, ['gemini-2.5-flash', 'gemini-2.5-flash-lite']);
+      expect(persistedConfig?.model, 'gemini-2.5-flash-lite');
+    });
+
+    test('supports OpenAI-compatible custom proxy for model discovery and chat completions', () async {
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            expect(options.headers['Authorization'], 'Bearer sk-custom-proxy');
+            if (options.uri.path.endsWith('/models')) {
+              handler.resolve(
+                Response<dynamic>(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: {
+                    'data': [
+                      {'id': 'openai/gpt-4o'},
+                      {'id': 'google/gemini-2.0-flash-exp:free'},
+                      {'id': 'openai/text-embedding-3-small'},
+                    ],
+                  },
+                ),
+              );
+              return;
+            }
+            if (options.uri.path.endsWith('/chat/completions')) {
+              handler.resolve(
+                Response<dynamic>(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: {
+                    'choices': [
+                      {
+                        'message': {
+                          'content': jsonEncode({
+                            'is_financial_transaction': true,
+                            'type': 'income',
+                            'amount': 250000,
+                            'wallet_hint': 'BJB',
+                            'category_hint': 'Transfer Masuk',
+                            'merchant': 'Transfer Masuk',
+                            'note': 'DIGI bjb',
+                            'needs_review': false,
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                ),
+              );
+              return;
+            }
+            handler.reject(
+              DioException.connectionError(
+                requestOptions: options,
+                reason: 'Unexpected URL',
+              ),
+            );
+          },
+        ),
+      );
+
+      final config = const LlmConfig(
+        format: LlmProviderFormat.openAiCompatible,
+        baseUrl: 'https://openrouter.ai/api/v1',
+        model: 'google/gemini-2.0-flash-exp:free',
+        autoFallback: true,
+      );
+      final storage = SecureStorageService.inMemory({
+        AppConstants.customLlmApiKeyStorageKey: 'sk-custom-proxy',
+      });
+      final ai = AiParsingService(
+        dio: dio,
+        secureStorage: storage,
+        configReader: () => config,
+      );
+
+      final models = await ai.fetchAvailableModels();
+      expect(models.first, 'google/gemini-2.0-flash-exp:free');
+      expect(models, isNot(contains('openai/text-embedding-3-small')));
+
+      final draft = await ai.parseText(
+        'Transfer masuk Rp250.000 ke rekening bjb',
+        packageNameHint: 'gurilap.bjbmobile',
+      );
+      expect(draft.isFinancialTransaction, isTrue);
+      expect(draft.type, 'income');
+      expect(draft.amount, 250000);
+      expect(draft.walletHint, 'BJB');
+    });
   });
 }
